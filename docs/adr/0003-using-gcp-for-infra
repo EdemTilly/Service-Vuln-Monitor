@@ -1,0 +1,46 @@
+
+# 0002 — (Using Google Cloud Platform for Deployment)
+
+## Status
+
+Approved
+
+`proposed`
+
+## Context
+
+The application consists of three deployable services: a scraper, an alert dispatcher, and a migration job. These services require containerized deployment, persistent PostgreSQL storage, and reliable internet connectivity for scheduled scraping operations.
+
+The project requires a cloud platform that supports containerized workloads while keeping infrastructure costs manageable. The main alternatives considered were AWS, Azure, and Google Cloud Platform (GCP).
+
+For this project, cost efficiency and ease of experimentation are important considerations. GCP provides a substantial free trial credit that allows infrastructure to be deployed and tested without immediate financial commitment. Additionally, Google Kubernetes Engine (GKE) does not charge a separate management fee for the Kubernetes control plane, making Kubernetes-based deployments more economical compared to some competing offerings.
+
+## Decision
+
+I will use Google Cloud Platform (GCP) as the primary cloud provider for deployment and infrastructure services.
+
+## Consequences
+
+### Positive
+
+* **$300 free trial credit** — provides sufficient resources to develop, test, and demonstrate the system without immediate cloud costs.
+* **No separate GKE control plane charge** — Kubernetes clusters can be operated without paying an additional management fee for the control plane, reducing infrastructure costs.
+* **Strong Kubernetes integration** — GKE is widely regarded as one of the most mature managed Kubernetes services, simplifying container orchestration and deployment.
+
+### Negative
+
+
+* **Potential future costs** — once the free trial credits are exhausted, ongoing infrastructure expenses will apply.
+* **Vendor-specific configurations** — deployment workflows and infrastructure definitions may become dependent on GCP-specific services and tooling.
+
+### Neutral
+
+* **Cloud-managed infrastructure** — operational responsibility shifts from local machines to managed cloud resources.
+* **Formal security management** — IAM roles, service accounts, and network permissions become part of the deployment process.
+* **Infrastructure-as-code becomes beneficial** — cloud resources can be managed consistently through automation and deployment scripts.
+
+## Considered options
+
+* Google Cloud Platform (GCP)
+* Amazon Web Services (AWS)
+* Contabo
