@@ -35,7 +35,7 @@ I will use Google Cloud Platform (GCP) as the primary cloud provider for deploym
 
 ### Neutral
 
-* **Cloud-managed infrastructure** — operational responsibility shifts from local machines to managed cloud resources.
+* **Cloud-managed infrastructure** — operational responsibility shifts cd "C:\Program Files (x86)\Google\Cloud SDK\learn-terraform-gcp"from local machines to managed cloud resources.
 * **Formal security management** — IAM roles, service accounts, and network permissions become part of the deployment process.
 * **Infrastructure-as-code becomes beneficial** — cloud resources can be managed consistently through automation and deployment scripts.
 
