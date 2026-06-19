@@ -39,6 +39,7 @@ variable "data_layer_config" {
   })
 }
 
+
 data "google_client_config" "current" {}
 
 locals {
@@ -55,7 +56,7 @@ locals {
   common_labels = var.tags
 
   # Change this only if your GitHub repo name is different.
-  github_repository = "matildaodzor/service-vuln-monitor"
+  github_repository = "EdemTilly/Service-Vuln-Monitor-"
 }
 
 # -------------------------------------------------------------------
@@ -110,43 +111,37 @@ resource "google_artifact_registry_repository" "images" {
   labels = local.common_labels
 }
 
+
 # -------------------------------------------------------------------
-# DATA LAYER PLACEHOLDER: GCS BUCKET
+# DATA LAYER: CLOUD SQL POSTGRESQL
 # -------------------------------------------------------------------
 
-resource "google_storage_bucket" "capstone_data" {
-  name     = "${var.name}-${data.google_client_config.current.project}-data"
-  location = var.region
+resource "google_sql_database_instance" "postgres" {
+  name             = "${var.name}-postgres"
+  region           = var.region
+  database_version = "POSTGRES_15"
 
-  labels = local.common_labels
+  deletion_protection = false
 
-  uniform_bucket_level_access = true
+  settings {
+    tier              = "db-f1-micro"
+    availability_type = "ZONAL"
+    disk_autoresize   = true
 
-  # COST GUARD:
-  # This lets terraform destroy remove the bucket during labs.
-  # In production, this should usually be false.
-  force_destroy = true
-
-  # TRANSLATION SEAM: OBJECT VERSIONING SEMANTICS.
-  # AWS S3 and GCP Cloud Storage both support object versioning,
-  # but old versions/lifecycle behavior are not identical.
-  versioning {
-    enabled = var.data_layer_config.versioning_enabled
-  }
-
-  # COST GUARD:
-  # Delete older archived object versions after 30 days so versioning
-  # does not keep old data forever.
-  lifecycle_rule {
-    action {
-      type = "Delete"
+    backup_configuration {
+      enabled                        = true
+      point_in_time_recovery_enabled = var.data_layer_config.versioning_enabled
     }
 
-    condition {
-      age        = 30
-      with_state = "ARCHIVED"
+    ip_configuration {
+      ipv4_enabled = true
     }
   }
+}
+
+resource "google_sql_database" "app" {
+  name     = "service_vuln_monitor"
+  instance = google_sql_database_instance.postgres.name
 }
 
 # -------------------------------------------------------------------
@@ -230,9 +225,14 @@ output "artifact_registry_repository_id" {
   value       = google_artifact_registry_repository.images.repository_id
 }
 
-output "data_bucket_name" {
-  description = "Name of the GCS bucket used for capstone data."
-  value       = google_storage_bucket.capstone_data.name
+output "postgres_instance_connection_name" {
+  description = "Cloud SQL PostgreSQL connection name."
+  value       = google_sql_database_instance.postgres.connection_name
+}
+
+output "postgres_database_name" {
+  description = "Application database name."
+  value       = google_sql_database.app.name
 }
 
 output "workload_identity_pool" {
