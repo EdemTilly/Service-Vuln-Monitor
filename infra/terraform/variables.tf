@@ -1,3 +1,9 @@
+variable "project_id" {
+  description = "GCP project ID that owns the capstone infrastructure."
+  type        = string
+  default     = "service-vuln-monitor"
+}
+
 variable "name" {
   description = "Capstone service slug; prefixes every resource."
   type        = string
