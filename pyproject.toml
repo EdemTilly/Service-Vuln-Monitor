@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vulnerability-monitor"
+version = "0.1.0"
+description = "Scheduled vulnerability monitoring pipeline for SOC asset matching and SMTP alerts"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [
+    {name = "SOC Team"},
+]
+license = {text = "MIT"}
+
+dependencies = [
+    "psycopg[binary]>=3.1.0",
+    "packaging>=23.0",
+    "pytest>=7.0",
+    "hypothesis>=6.0",
+    "responses>=0.24.0",
+    "aiosmtpd>=1.4.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*", "tests*"]
