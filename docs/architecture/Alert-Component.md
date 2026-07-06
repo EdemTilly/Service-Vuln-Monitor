@@ -1,3 +1,6 @@
+# Alert Worker Component
+
+```mermaid
 flowchart TD
     subgraph worker["Alert Worker Service"]
         poller["Job Poller<br/>Selects pending and due alert jobs"]
@@ -33,3 +36,4 @@ flowchart TD
     attempt_recorder -->|"Writes alert_attempt<br/>Updates alert_job status"| db
     retry_scheduler -->|"Updates next_attempt_at"| db
     dead_letter -->|"Sets status = dead"| db
+```

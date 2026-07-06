@@ -1,3 +1,6 @@
+# Migration Runner Component
+
+```mermaid
 flowchart TD
     subgraph migration["Migration Runner"]
         startup["Startup Entry Point"]
@@ -26,3 +29,4 @@ flowchart TD
     executor -->|"Record applied filename"| db
 
     executor -->|"On SQL error"| error_handler
+```

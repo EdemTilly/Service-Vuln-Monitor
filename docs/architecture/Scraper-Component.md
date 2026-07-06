@@ -1,3 +1,6 @@
+# Scraper Service Component
+
+```mermaid
 flowchart TD
     subgraph scraper["Scraper Service"]
         scheduler["Scheduler<br/>Runs every SCRAPE_INTERVAL_HOURS"]
@@ -49,3 +52,4 @@ flowchart TD
     matcher --> db
     alert_creator --> db
     run_recorder --> db
+```

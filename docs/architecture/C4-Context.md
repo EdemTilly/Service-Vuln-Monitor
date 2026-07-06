@@ -22,3 +22,4 @@ flowchart TD
 
     vuln_monitor -->|"Sends vulnerability alerts"| smtp
     smtp -->|"Delivers email alerts"| analyst
+```
