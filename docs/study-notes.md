@@ -1,0 +1,149 @@
+# Study Notes: Vulnerability Monitor Build
+
+Running notes on the concepts behind each piece as we build it, in the order
+we hit them. Cross-references tasks.md task numbers where relevant.
+
+---
+
+## 1. Why `owner_email` and `product` are `NOT NULL` on `assets` (Task 1.4)
+
+**The idea:** push invariants into the database schema instead of only
+checking them in application code.
+
+If `owner_email` were nullable, then *every* piece of code that later reads
+`assets.owner_email` (alert job creation, reporting, etc.) has to remember to
+check for `NULL`. Forget it once, in one code path, and you silently drop an
+asset from alerting with no error. Making the column `NOT NULL` means the
+database itself refuses to let a broken row exist — the guarantee holds
+everywhere, not just wherever a developer remembered to check.
+
+Trade-off: this makes the *insert* path stricter (you can't add an asset
+without an owner yet). That's the right trade here, but it's a design choice,
+not a law of nature — sometimes nullable-with-checks is the better call.
+
+---
+
+## 2. Why fuzzy-match indexes (`pg_trgm`, trigram indexes) were deferred
+
+We skipped adding `idx_assets_name_trgm` / `idx_assets_product_trgm` and the
+full-text-search index on `normalized_findings.description` when creating
+those tables, even though the original plan called for them at creation time.
+
+**Reasoning:** those indexes only matter once the fuzzy-matching stage
+(Task 7, Stage 3) actually runs `similarity()` queries against them. Adding
+infrastructure before the code that uses it exists is a common trap — it's
+untested, easy to forget *why* it's there, and might not even match what the
+matcher ends up needing once it's built. Better to add it in the same
+commit as the code that depends on it.
+
+---
+
+## 3. `raw_findings` — store first, interpret later (Task 1.4 / Requirement 2)
+
+Every vulnerability record gets persisted **exactly as the source returned
+it** before any parsing happens. Why this ordering, specifically:
+
+- If the normalizer has a bug and mangles a CVSS score, `raw_payload` still
+  has the untouched original — you can replay normalization after fixing the
+  bug, instead of having lost the data.
+- `payload_hash` (SHA-256 of canonical JSON) is a cheap "did this actually
+  change?" check — avoids re-processing identical data on every scrape cycle.
+- `first_seen_at` is set once and never touched again; `last_seen_at` updates
+  on every repeat sighting. This distinction is what makes repeat scrapes
+  **idempotent** (Property 2): scrape the same feed 5 times, you still get
+  exactly 1 row per finding, but you can tell it's still active.
+
+---
+
+## 4. `schema_migrations` — the migration-tracking pattern (Task 1.5)
+
+**Problem:** every service startup needs to apply whatever migrations
+haven't run yet on *that* database, and skip the ones that have — without a
+human tracking it by memory.
+
+**Pattern:** one extra table, `schema_migrations(filename, applied_at)`.
+Before running anything, the runner reads which filenames are already
+recorded, diffs that against the `.sql` files on disk (sorted
+lexicographically — this is *why* migration files are numbered `0001`,
+`0002`, ... — sorting strings and sorting migration order have to agree),
+and applies only what's missing.
+
+**Failure semantics matter:** if migration `0004` fails halfway, the runner
+must NOT continue on to `0005` — `0005` might assume tables `0004` was
+supposed to create. Our `run_migrations()` handles this by wrapping each
+file's statements + its `schema_migrations` insert in one transaction, and
+stopping the loop entirely on the first `MigrationError`.
+
+**Why raw `.sql` files instead of a framework like Alembic:** auditability —
+you can read exactly what DDL will run with no ORM-generated-from-model-diff
+magic in between. Trade-off: no auto-generated rollback scripts, judged
+acceptable at this project's scale.
+
+---
+
+## 5. Property-based testing vs. example-based testing (Task 1.3, Property 15)
+
+**Example-based test:** you think of a specific input and assert the
+behavior for it. `test_smtp_port_invalid_range_too_low` is one — "what
+happens when `SMTP_PORT=0`?" Useful, but only covers cases someone thought to
+write down.
+
+**Property-based test:** you state a *rule* that should hold across an
+entire space of inputs, and a library (Hypothesis, here) generates many
+different inputs to check it. Property 15's rule: *"for any combination of
+invalid environment variables, the system names every one of them and
+refuses to start."* Hypothesis then tries ~100 different combinations
+(which variables are broken, and how) rather than the handful we'd think to
+write by hand.
+
+**Why we couldn't use `monkeypatch` for this:** `monkeypatch` only undoes its
+changes *after* the whole test function returns — but Hypothesis calls the
+test body many times *within* a single test function run (once per generated
+example). So the test manually snapshots `os.environ`, mutates it per
+example, and restores it in a `finally` block on every iteration.
+
+**Shrinking:** when Hypothesis finds a failing case, it automatically
+simplifies it to the smallest input that still fails — e.g., instead of
+reporting a random 6-variable mutation, it'll narrow down to "fails when just
+`SCRAPER_LOCK_ID='0'`."
+
+---
+
+## 6. Getting Docker actually reachable
+
+Docker Desktop was installed **per-user**
+(`AppData\Local\Programs\DockerDesktop\`), not machine-wide
+(`C:\Program Files\Docker\`), so `docker` wasn't on PATH even with the daemon
+running. Fixed by adding
+`...\AppData\Local\Programs\DockerDesktop\resources\bin` to the **User**
+PATH environment variable (persists in new terminals going forward).
+
+Useful command for checking the daemon is actually alive vs. just installed:
+
+```powershell
+docker version --format '{{.Server.Version}}'
+```
+
+If that returns a version number, the daemon (not just the CLI) is running
+and reachable.
+
+---
+
+## 7. Verifying the migration runner for real (Task 1.6, Property 16)
+
+Manually running `run_migrations()` twice against the live container and
+checking `schema_migrations` row count stayed at 6 confirmed idempotence —
+but a one-off manual check isn't a test; it doesn't run again next time the
+code changes. `tests/integration/test_migrations.py` turns that same check
+into an automated test:
+
+- `test_migrations_create_all_required_tables` — queries
+  `information_schema.tables` and asserts all 9 required tables exist
+  (Task 2 checkpoint requirement).
+- `test_migrations_idempotent` — runs migrations, snapshots table names +
+  `schema_migrations` row count, runs migrations again, asserts nothing
+  changed (Property 16).
+
+This is an **integration test**, not a unit test — it needs a live
+PostgreSQL instance (`docker compose up -d postgres`), unlike everything in
+`tests/unit/` which runs with no database at all.

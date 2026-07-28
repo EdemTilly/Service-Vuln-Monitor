@@ -2,6 +2,8 @@
 
 import os
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from src.config import AppConfig, ConfigError, load_config
 
@@ -216,3 +218,99 @@ def test_error_message_includes_invalid_variable_names(clean_env, monkeypatch):
     assert "DATABASE_URL" in error_msg
     assert "SMTP_PORT" in error_msg
     assert "SCRAPE_INTERVAL_HOURS" in error_msg
+
+
+# --- Property 15: Config validation rejects all invalid startup inputs ---
+
+_ENV_VARS = [
+    "DATABASE_URL",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
+    "SMTP_FROM",
+    "SCRAPE_INTERVAL_HOURS",
+    "SCRAPER_LOCK_ID",
+    "ALERT_MAX_ATTEMPTS",
+]
+
+_VALID_VALUES = {
+    "DATABASE_URL": "postgresql://user:pass@localhost/vuln_monitor",
+    "SMTP_HOST": "smtp.example.com",
+    "SMTP_PORT": "587",
+    "SMTP_USERNAME": "test_user",
+    "SMTP_PASSWORD": "test_password",
+    "SMTP_FROM": "alerts@example.com",
+    "SCRAPE_INTERVAL_HOURS": "6",
+    "SCRAPER_LOCK_ID": "12345",
+    "ALERT_MAX_ATTEMPTS": "5",
+}
+
+# Extra invalid strings specific to each numeric variable's valid range.
+_NUMERIC_INVALID_EXTRAS = {
+    "SMTP_PORT": ["0", "65536", "-1", "not-a-number"],
+    "SCRAPE_INTERVAL_HOURS": ["0", "25", "not-a-number"],
+    "SCRAPER_LOCK_ID": ["0", "not-a-number"],
+    "ALERT_MAX_ATTEMPTS": ["0", "-3", "not-a-number"],
+}
+
+
+def _invalid_value_strategy(name: str):
+    # st.none() stands for "leave the variable unset" (missing).
+    options = [st.none(), st.just(""), st.just("   ")]
+    for extra in _NUMERIC_INVALID_EXTRAS.get(name, []):
+        options.append(st.just(extra))
+    return st.one_of(options)
+
+
+@st.composite
+def _env_scenarios(draw):
+    """Generate a scenario where a random non-empty subset of variables are
+    broken (missing / empty / whitespace / out-of-range) and the rest are valid."""
+    invalid_mask = draw(
+        st.lists(st.booleans(), min_size=len(_ENV_VARS), max_size=len(_ENV_VARS))
+    )
+    if not any(invalid_mask):
+        forced_index = draw(st.integers(min_value=0, max_value=len(_ENV_VARS) - 1))
+        invalid_mask[forced_index] = True
+
+    env: dict[str, str] = {}
+    invalid_names: list[str] = []
+    for name, is_invalid in zip(_ENV_VARS, invalid_mask):
+        if is_invalid:
+            value = draw(_invalid_value_strategy(name))
+            invalid_names.append(name)
+            if value is not None:
+                env[name] = value
+        else:
+            env[name] = _VALID_VALUES[name]
+    return env, invalid_names
+
+
+# Feature: vulnerability-monitor, Property 15: Config validation rejects all invalid startup inputs
+@given(_env_scenarios())
+@settings(max_examples=100)
+def test_config_validation_rejects_all_invalid_combinations(scenario):
+    env, invalid_names = scenario
+    original = {name: os.environ.get(name) for name in _ENV_VARS}
+    try:
+        for name in _ENV_VARS:
+            if name in env:
+                os.environ[name] = env[name]
+            else:
+                os.environ.pop(name, None)
+
+        with pytest.raises(ConfigError) as exc_info:
+            load_config()
+
+        error_message = str(exc_info.value)
+        for name in invalid_names:
+            assert name in error_message, (
+                f"expected '{name}' to be named in error message for scenario {env}"
+            )
+    finally:
+        for name, value in original.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
