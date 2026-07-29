@@ -147,3 +147,38 @@ into an automated test:
 This is an **integration test**, not a unit test — it needs a live
 PostgreSQL instance (`docker compose up -d postgres`), unlike everything in
 `tests/unit/` which runs with no database at all.
+
+---
+
+## 8. `UPSERT` and canonical-JSON hashing (Task 3.1, Property 2)
+
+**`INSERT ... ON CONFLICT ... DO UPDATE`** is Postgres's "upsert": try to
+insert a row; if it collides with an existing unique constraint (here,
+`(source, external_id)`), update that row instead of erroring. The
+`DO UPDATE SET` clause only lists the columns we want touched
+(`raw_payload`, `payload_hash`, `last_seen_at`) — any column left out, like
+`first_seen_at`, is simply never modified on a conflict. That's how "first
+seen" survives being upserted a hundred times: the column has a default for
+the insert path, and the update path never mentions it.
+
+**Canonical JSON** means serializing a dict with `sort_keys=True` before
+hashing it. Python dicts preserve insertion order, so
+`json.dumps({"a": 1, "b": 2})` and `json.dumps({"b": 2, "a": 1})` produce
+different strings — and therefore different SHA-256 hashes — for data that's
+semantically identical. Sorting keys first makes the hash depend only on the
+*content*, which is what we need: `payload_hash` is our fast way to check
+"did this finding actually change since last time?" without doing a
+field-by-field comparison.
+
+**Design choice:** `upsert_raw_finding` recomputes `payload_hash` from
+`raw_payload` itself rather than trusting a `payload_hash` the caller passed
+in. A `SourceRecord` technically carries its own `payload_hash` field (set
+by whichever source client produced it), but if a client ever computed that
+hash wrong, trusting it would let a stored hash silently drift out of sync
+with the stored payload. Recomputing at the storage boundary makes that
+class of bug impossible.
+
+`tests/integration/test_raw_findings.py` encodes **Property 2**: upserting
+the same record 1–5 times (Hypothesis picks the count) always leaves exactly
+one row, with `first_seen_at` frozen at its original value and
+`last_seen_at` moved forward.
