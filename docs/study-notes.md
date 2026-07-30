@@ -182,3 +182,45 @@ class of bug impossible.
 the same record 1–5 times (Hypothesis picks the count) always leaves exactly
 one row, with `first_seen_at` frozen at its original value and
 `last_seen_at` moved forward.
+
+**Further reading:**
+- Postgres `INSERT ... ON CONFLICT`: https://www.postgresql.org/docs/current/sql-insert.html#SQL-ON-CONFLICT
+- Python `json.dumps` (see the `sort_keys` parameter): https://docs.python.org/3/library/json.html#json.dumps
+- Hypothesis property-based testing quickstart: https://hypothesis.readthedocs.io/en/latest/quickstart.html
+
+---
+
+## 9. `NormalizedFinding` — a common shape for three different sources (Task 5.1)
+
+NVD, Exploit-DB, and Full Disclosure each describe a vulnerability
+differently — different field names, different levels of detail, different
+formats. Everything downstream (matcher, alert jobs) should not need to know
+which source a finding came from. `NormalizedFinding` is that common shape;
+each source gets its own normalizer (Task 5.2/5.3) that maps its raw payload
+onto these same fields.
+
+Two type choices worth understanding:
+
+- **`Literal["Critical", "High", ...]`** instead of plain `str` for
+  `severity`: a type checker (or your editor) flags `severity="Crital"` as
+  an error *before* the code runs, rather than only failing later at the
+  database's `CHECK` constraint.
+- **`Decimal` instead of `float`** for `cvss_score`: floats can't represent
+  values like `7.5` exactly in binary, which causes surprising `!=`
+  comparisons after a round-trip. `Decimal` stores the digits exactly.
+
+**`to_json()`/`from_json()`** exist because neither `Decimal` nor `datetime`
+serializes to JSON natively — `json.dumps` raises `TypeError` on them. Both
+methods convert explicitly at the boundary (`Decimal` → `str` → `Decimal`,
+`datetime` → ISO string → `datetime`) so a finding can be stored as JSONB and
+reconstructed later with no data loss — this round-trip property is Property
+4, tested once the source normalizers exist to produce real findings to
+round-trip.
+
+**Further reading:**
+- Python `dataclasses` (including `frozen=True`, which makes instances
+  immutable and hashable): https://docs.python.org/3/library/dataclasses.html
+- `typing.Literal`: https://docs.python.org/3/library/typing.html#typing.Literal
+- `decimal.Decimal`, and *why* floats are the wrong type for exact values
+  like money or scores: https://docs.python.org/3/library/decimal.html
+- `datetime.isoformat()` / `datetime.fromisoformat()`: https://docs.python.org/3/library/datetime.html#datetime.datetime.isoformat
