@@ -261,3 +261,32 @@ section 8's follow-up) — we've now made that dependency explicit in
 - `responses` library usage: https://github.com/getsentry/responses#responses
 - NVD API 2.0 documentation (rate limits, date-range rules): https://nvd.nist.gov/developers/vulnerabilities
 - `requests` library quickstart: https://requests.readthedocs.io/en/latest/user/quickstart/
+
+---
+
+## 11. The Exploit-DB client: one CSV, no pagination (Task 4.3)
+
+Before writing this one, I fetched the real file
+(`https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv`)
+to check its actual columns rather than guessing — the header row is:
+
+```
+id,file,description,date_published,author,type,platform,port,date_added,
+date_updated,verified,codes,tags,aliases,screenshot_url,application_url,
+source_url
+```
+
+`id` is the Exploit-DB numeric ID we need for `external_id`. Unlike NVD,
+this is a single flat file — no `startIndex`/`totalResults` dance, just one
+GET request.
+
+**`csv.DictReader` + `io.StringIO`** — `csv.DictReader` turns each CSV row
+into a dict keyed by the header names (so `row["id"]`, `row["description"]`,
+etc. instead of positional indexing). It expects something *file-like* to
+iterate over line by line, but `response.text` is just a plain string —
+`io.StringIO` wraps a string so it can be read exactly like an open file,
+without writing anything to disk first.
+
+**Further reading:**
+- `csv.DictReader`: https://docs.python.org/3/library/csv.html#csv.DictReader
+- `io.StringIO`: https://docs.python.org/3/library/io.html#io.StringIO
