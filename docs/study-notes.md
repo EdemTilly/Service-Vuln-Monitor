@@ -224,3 +224,40 @@ round-trip.
 - `decimal.Decimal`, and *why* floats are the wrong type for exact values
   like money or scores: https://docs.python.org/3/library/decimal.html
 - `datetime.isoformat()` / `datetime.fromisoformat()`: https://docs.python.org/3/library/datetime.html#datetime.datetime.isoformat
+
+---
+
+## 10. The NVD client: pagination, incremental windows, and mocked HTTP tests (Task 4.2)
+
+**Pagination** — NVD's CVE API returns one page per request (`resultsPerPage`
+items) plus a `totalResults` count. The loop keeps requesting with an
+increasing `startIndex` until `startIndex >= totalResults`. Driving the loop
+off numbers the *server* reports, rather than a fixed page count we pick
+ourselves, means it self-adjusts if the corpus size changes between runs.
+
+**Incremental fetch by modification date, not publish date** — filtering by
+"published since X" would miss a CVE that already existed but had its CVSS
+score or description revised. Filtering by `modStartDate`/`modEndDate`
+(NVD's "last modified" range) catches both new and updated records in one
+pass — that's why `NvdClient` uses `lastModified`-style filtering rather
+than `pubStartDate` alone.
+
+**120-day windowing** — NVD rejects a `modStartDate`/`modEndDate` range
+wider than 120 days. If the monitor has been down longer than that, one
+request can't cover the whole gap, so `_date_windows()` splits
+`[since, now]` into consecutive ≤120-day chunks and fetches each separately.
+
+**Testing without hitting the real API** — `tests/unit/test_nvd_client.py`
+uses the `responses` library to intercept calls made through `requests` and
+return canned JSON instead. `@responses.activate` on a test function means
+"during this test, no real HTTP request can escape — anything matching a
+registered URL gets the mocked response; anything else raises." This is why
+`responses` needing `requests` internally is what pulled `requests` into the
+venv as a transitive dependency in the first place (the gap explained in
+section 8's follow-up) — we've now made that dependency explicit in
+`pyproject.toml` since we depend on `requests` directly too.
+
+**Further reading:**
+- `responses` library usage: https://github.com/getsentry/responses#responses
+- NVD API 2.0 documentation (rate limits, date-range rules): https://nvd.nist.gov/developers/vulnerabilities
+- `requests` library quickstart: https://requests.readthedocs.io/en/latest/user/quickstart/
