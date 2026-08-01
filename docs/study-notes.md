@@ -21,6 +21,9 @@ Trade-off: this makes the *insert* path stricter (you can't add an asset
 without an owner yet). That's the right trade here, but it's a design choice,
 not a law of nature — sometimes nullable-with-checks is the better call.
 
+**Further reading:**
+- Postgres `NOT NULL` constraints: https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-NOT-NULL
+
 ---
 
 ## 2. Why fuzzy-match indexes (`pg_trgm`, trigram indexes) were deferred
@@ -35,6 +38,10 @@ infrastructure before the code that uses it exists is a common trap — it's
 untested, easy to forget *why* it's there, and might not even match what the
 matcher ends up needing once it's built. Better to add it in the same
 commit as the code that depends on it.
+
+**Further reading:**
+- `pg_trgm` trigram similarity extension: https://www.postgresql.org/docs/current/pgtrgm.html
+- Postgres full-text search: https://www.postgresql.org/docs/current/textsearch.html
 
 ---
 
@@ -52,6 +59,10 @@ it** before any parsing happens. Why this ordering, specifically:
   on every repeat sighting. This distinction is what makes repeat scrapes
   **idempotent** (Property 2): scrape the same feed 5 times, you still get
   exactly 1 row per finding, but you can tell it's still active.
+
+**Further reading:**
+- Python `hashlib` (SHA-256 and friends): https://docs.python.org/3/library/hashlib.html
+- Postgres `JSONB` type (what `raw_payload` is stored as): https://www.postgresql.org/docs/current/datatype-json.html
 
 ---
 
@@ -78,6 +89,12 @@ stopping the loop entirely on the first `MigrationError`.
 you can read exactly what DDL will run with no ORM-generated-from-model-diff
 magic in between. Trade-off: no auto-generated rollback scripts, judged
 acceptable at this project's scale.
+
+**Further reading:**
+- Alembic (the migration framework we chose *not* to use, worth comparing
+  against): https://alembic.sqlalchemy.org/en/latest/
+- Postgres transactions (`BEGIN`/`COMMIT`/`ROLLBACK` — how one migration
+  file's statements are grouped): https://www.postgresql.org/docs/current/tutorial-transactions.html
 
 ---
 
@@ -107,6 +124,10 @@ simplifies it to the smallest input that still fails — e.g., instead of
 reporting a random 6-variable mutation, it'll narrow down to "fails when just
 `SCRAPER_LOCK_ID='0'`."
 
+**Further reading:**
+- Hypothesis docs (what property-based testing is, and why): https://hypothesis.readthedocs.io/en/latest/
+- pytest `monkeypatch` fixture: https://docs.pytest.org/en/stable/how-to/monkeypatch.html
+
 ---
 
 ## 6. Getting Docker actually reachable
@@ -126,6 +147,11 @@ docker version --format '{{.Server.Version}}'
 
 If that returns a version number, the daemon (not just the CLI) is running
 and reachable.
+
+**Further reading:**
+- Docker Desktop documentation: https://docs.docker.com/desktop/
+- `docker compose` CLI reference (used to bring up the local Postgres
+  container): https://docs.docker.com/reference/cli/docker/compose/
 
 ---
 
@@ -147,6 +173,11 @@ into an automated test:
 This is an **integration test**, not a unit test — it needs a live
 PostgreSQL instance (`docker compose up -d postgres`), unlike everything in
 `tests/unit/` which runs with no database at all.
+
+**Further reading:**
+- Postgres `information_schema` (what the tests query to check tables
+  exist): https://www.postgresql.org/docs/current/information-schema.html
+- pytest test organization / unit vs. integration conventions: https://docs.pytest.org/en/stable/
 
 ---
 
