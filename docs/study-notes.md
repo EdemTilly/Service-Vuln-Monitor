@@ -321,3 +321,51 @@ without writing anything to disk first.
 **Further reading:**
 - `csv.DictReader`: https://docs.python.org/3/library/csv.html#csv.DictReader
 - `io.StringIO`: https://docs.python.org/3/library/io.html#io.StringIO
+
+---
+
+## 12. The Full Disclosure client: verifying real markup, and deferring what we couldn't (Task 4.4)
+
+Unlike NVD (a documented REST API) and Exploit-DB (a clean CSV), Full
+Disclosure is just an email list — `seclists.org` is a third-party web
+archive of it, with no API. This client had to be built around actually
+scraping HTML, so getting the real markup mattered more here than anywhere
+else so far.
+
+**What got verified vs. what didn't:** this sandbox couldn't reach
+`seclists.org` directly (`curl` and `requests` both hung on the TLS
+handshake), and the `WebFetch` tool that *could* reach it converts pages to
+markdown before returning them — which strips out exactly the tag/class
+detail a scraper needs. You saved the real page source (View Source in your
+browser) for the monthly index page, which is what the parsing regex below
+is actually verified against:
+
+```html
+<li><a name="0" href="0">Subject text</a> <em>Author (Jul 02)</em></li>
+```
+
+The individual *message* page's structure was never verified the same way.
+Rather than guess at it, `FullDisclosureClient` stores each message's full
+raw HTML untouched in `raw_payload` and defers precise header/body
+extraction to the normalizer (Task 5.3) — this is the same
+**store-first-interpret-later** principle from `raw_findings` (section 3),
+applied one level earlier: when even the *shape* of the source data isn't
+confirmed yet, preserving it raw is safer than writing extraction logic
+against a guess.
+
+**`external_id` is the URL-derived slug** (`"2026/Jul/0"`), not a
+`Message-ID` header — the spec (Task 4.4) explicitly allows either, and no
+`Message-ID` is visibly rendered on the page, so the slug is the reliable
+option actually available to us.
+
+**`html.unescape`** — the index page's subject text is HTML-escaped
+(`&gt;`, `&lt;`, `&apos;`), because it's regular page content, not markup;
+`html.unescape()` converts those entities back to the literal characters
+(`>`, `<`, `'`) before we store the subject.
+
+**Further reading:**
+- Python `html.unescape`: https://docs.python.org/3/library/html.html#html.unescape
+- `urllib.parse.urljoin` (resolving the relative `href="0"` against the
+  month page's own URL): https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urljoin
+- MHonArc (the mail-archiving software that generates these pages, per its
+  version comment in the page source): https://www.mhonarc.org/
