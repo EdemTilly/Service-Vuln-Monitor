@@ -369,3 +369,35 @@ option actually available to us.
   month page's own URL): https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urljoin
 - MHonArc (the mail-archiving software that generates these pages, per its
   version comment in the page source): https://www.mhonarc.org/
+
+---
+
+## 13. Three more upserts, and one deliberate `DO NOTHING` (Task 3.3)
+
+`upsert_normalized_finding` and `upsert_match_result` follow the same
+`INSERT ... ON CONFLICT ... DO UPDATE` pattern as `upsert_raw_finding`
+(section 8) — nothing new conceptually, just applied to two more tables,
+keyed on `(source, external_id)` and `(finding_id, asset_id)` respectively.
+
+**`insert_alert_job` is different on purpose: `DO NOTHING`, not
+`DO UPDATE`.** Once an alert job exists for a `(match_result_id,
+recipient_email)` pair, a later scrape cycle re-discovering the same match
+must **not** touch it — if it did, and the job had already advanced to
+`status='sent'` or `status='dead'` with several retry `attempts` recorded,
+a `DO UPDATE` would silently reset it back to `pending`, causing a
+duplicate email or resurrecting a job that had already exhausted its
+retries. `DO NOTHING` means: if the row is already there, leave it
+completely alone, and tell the caller nothing was inserted (`RETURNING id`
+returns no row when `DO NOTHING` fires, so `cur.fetchone()` is `None`).
+
+**Scope note:** `finding_affected_products` (the table for CPE/PURL/version
+data per finding) isn't written by any function here — Task 3.3 as
+specified only covers `normalized_findings`, `match_results`, and
+`alert_jobs`, and no later task explicitly assigns that table an insert
+function either. Flagging this now rather than silently working around it,
+since it'll need to be revisited before the matcher (Task 7) can do
+structured CPE/PURL matching against real data.
+
+**Further reading:**
+- Postgres `RETURNING` clause (why `DO NOTHING` conflicts return no row):
+  https://www.postgresql.org/docs/current/dml-returning.html
