@@ -452,3 +452,55 @@ configuration trees.
 - NVD CVE API 2.0 JSON schema: https://nvd.nist.gov/developers/vulnerabilities
 - CPE 2.3 formatted string binding (escaping rules): https://csrc.nist.gov/publications/detail/nistir/7695/final
 - Python `re` lookbehind assertions: https://docs.python.org/3/library/re.html#re.Pattern.split
+
+---
+
+## 15. Exploit-DB and Full Disclosure normalizers: honest gaps, not guesses (Task 5.3)
+
+Both sources are much thinner than NVD, and both normalizers reflect that
+honestly rather than inventing data that isn't really there.
+
+**Exploit-DB's CSV has no CVSS score, no severity rating, and no CPE data
+at all.** Its `codes` column is a semicolon-separated mix of cross-references
+(`CVE-2009-3699;OSVDB-58726`) — useful for correlating with other sources
+later, but not a severity signal. `normalize_exploitdb` always sets
+`severity="Unknown"`, `cvss_score=None`, `affected_products=[]`. It would
+have been tempting to synthesize an `AffectedProduct` from the CSV's
+`platform` column (e.g. `"aix"`, `"php"`) since it looks vaguely
+product-like — deliberately didn't, since `platform` is really an OS/language
+category, not a specific vendor+product the matcher (Task 7) could
+meaningfully compare against an asset's CPE.
+
+**Full Disclosure's normalizer inherits the same gap flagged when the
+client was built (section 12): the individual message page's real HTML
+structure still isn't verified.** Rather than block again, `_strip_html`
+takes a different, more robust approach than trying to precisely locate
+"just the body" — it strips *every* HTML tag indiscriminately
+(`re.sub(r"<[^>]+>", " ", html)`), unescapes entities, and collapses
+whitespace. This works regardless of the exact markup (no tag/class names
+to get wrong), at a real cost: the extracted text includes site navigation
+and header chrome alongside the actual advisory text, not just the message
+body. That's a known, documented gap to revisit once the real page
+structure can be verified — not a silent inaccuracy.
+
+**A subtlety in that same test that's worth internalizing:** the test
+fixture has `&lt;a () b com&gt;` in the raw HTML (an email address, HTML-escaped
+because `<`/`>` are special characters in HTML). After `html.unescape()`,
+that correctly becomes the literal text `<a () b com>` — which contains `<`
+and `>` characters that are *not* tags, just normal content that happens to
+use those characters. My first version of this test asserted "no `<` or `>`
+anywhere in the output," which is wrong for exactly this reason — it broke
+against correct code. Fixed by asserting specific tags are gone
+(`"<html>" not in description`) rather than banning the characters
+themselves.
+
+**`published_at` is derived, not read directly** — Full Disclosure gives no
+structured date field, only free text like `"Author Name via Fulldisclosure
+(Jul 02)"` next to the message. `_parse_published_at` gets the year and
+month from the URL itself (`.../2026/Jul/0`) and the day from a regex match
+on the trailing `(Mon DD)` fragment, defaulting to day 1 if that fragment is
+missing or unparseable — a deliberately safe fallback rather than raising.
+
+**Further reading:**
+- Python `re.sub` (used for tag-stripping): https://docs.python.org/3/library/re.html#re.sub
+- HTML entity escaping/unescaping in general: https://developer.mozilla.org/en-US/docs/Glossary/Entity
