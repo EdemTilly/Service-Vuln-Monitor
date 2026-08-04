@@ -504,3 +504,37 @@ missing or unparseable — a deliberately safe fallback rather than raising.
 **Further reading:**
 - Python `re.sub` (used for tag-stripping): https://docs.python.org/3/library/re.html#re.sub
 - HTML entity escaping/unescaping in general: https://developer.mozilla.org/en-US/docs/Glossary/Entity
+
+---
+
+## 16. The normalizer dispatcher, and one type we chose not to invent (Task 5.4)
+
+`normalize()` is small on purpose: look up the right source-specific
+function by `record["source"]` in a dict, call it, and wrap any failure
+(unknown source, or an exception from inside the normalizer itself — e.g. a
+`KeyError` from a malformed payload) into one `NormalizationError`. Callers
+downstream (the scrape orchestrator, Task 12.1) only need to catch one
+exception type regardless of which of the three sources or which failure
+mode was involved.
+
+**Skipped a type the spec implied should exist.** Task 5.4 names the
+parameter `raw: RawFinding`, but no `RawFinding` type exists anywhere in
+this codebase — `SourceRecord` (Task 4.1) already carries exactly what
+dispatch needs (`source` and `raw_payload`), so `normalize()` takes a
+`SourceRecord` directly instead of introducing a second, near-identical
+type. Worth noticing when a task description implies something that isn't
+actually there yet — sometimes it means "build that first," sometimes (as
+here) it means an existing type already covers it and inventing a new one
+would just be duplication.
+
+**A dict-of-functions instead of if/elif** — `_NORMALIZERS = {"nvd":
+normalize_nvd, ...}` plus a `.get()` lookup, rather than a chain of
+`if source == "nvd": ... elif source == "exploitdb": ...`. Adding a fourth
+source later means adding one dict entry, not editing a branch chain — and
+an unrecognized source falls out naturally as `None` from `.get()`, no
+extra `else` needed.
+
+**Further reading:**
+- Python exception chaining (`raise ... from exc`, used so the original
+  error isn't lost inside `NormalizationError`): https://docs.python.org/3/tutorial/errors.html#exception-chaining
+- Dispatch-table pattern (dict of callables instead of if/elif chains): https://docs.python.org/3/faq/design.html#why-isn-t-there-a-switch-or-case-statement-in-python
