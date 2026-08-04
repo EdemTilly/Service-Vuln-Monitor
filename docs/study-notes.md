@@ -401,3 +401,54 @@ structured CPE/PURL matching against real data.
 **Further reading:**
 - Postgres `RETURNING` clause (why `DO NOTHING` conflicts return no row):
   https://www.postgresql.org/docs/current/dml-returning.html
+
+---
+
+## 14. The NVD normalizer: what real CVE JSON actually looks like (Task 5.2)
+
+Fetched a real record (CVE-2021-44228, Log4Shell) live from NVD's API to
+write this against ground truth instead of guessing the schema. Several
+things turned out different from a reasonable-sounding guess:
+
+**CVSS `baseSeverity` lives in different places depending on version.** For
+CVSS v3.1, it's nested: `metrics.cvssMetricV31[0].cvssData.baseSeverity`.
+For CVSS v2, it's a *sibling* of `cvssData`, not inside it:
+`metrics.cvssMetricV2[0].baseSeverity`. Code that only checked one location
+would silently get `None` for whichever version it didn't handle.
+`_pick_primary_cvss` checks both, and prefers v3.1 > v3.0 > v2 (newer
+scoring methodology first), and within a version prefers NVD's own
+`type: "Primary"` assessment over a `"Secondary"` one supplied by the CVE's
+originating CNA.
+
+**NVD has no short "title" field at all** — only `descriptions` (paragraph
+length) and `id`. The only thing close to a title is `cisaVulnerabilityName`,
+and that's *only* present for CVEs in CISA's Known Exploited Vulnerabilities
+catalog (a small minority). The normalizer falls back to the CVE ID itself
+as `title` when that field is absent — a real design compromise, not an
+oversight, since `NormalizedFinding.title` is a required field.
+
+**CPE strings can contain escaped colons.** A CPE 2.3 string is
+colon-delimited (`cpe:2.3:part:vendor:product:...`), but a field's *value*
+can itself contain a literal colon, escaped as `\:` — e.g.
+`cisco:dna_spaces\:_connector` is one product name, not two fields. A plain
+`.split(":")` would wrongly cut it in half. `_cpe_vendor_product` splits on
+colons only when *not* preceded by a backslash
+(`re.split(r'(?<!\\):', cpe)` — a negative lookbehind), then strips the
+escaping backslashes back out.
+
+**`configurations` is a nested AND/OR boolean tree, and we deliberately
+don't preserve that structure.** A real CVE's `configurations` can express
+"only vulnerable when this firmware AND this specific hardware are both
+present" via paired `cpeMatch` entries where one is marked
+`vulnerable: false` (scoping context, not a vulnerable version itself).
+`NormalizedFinding.affected_products` is a flat list — no boolean tree
+support — so `_affected_products` flattens every node's `cpeMatch` entries
+and keeps only `vulnerable: true` ones, discarding the AND/OR relationships
+between them. This matches the project's actual scope: Task 7's matcher
+description works from CPE/vendor/product/version_range directly, not
+configuration trees.
+
+**Further reading:**
+- NVD CVE API 2.0 JSON schema: https://nvd.nist.gov/developers/vulnerabilities
+- CPE 2.3 formatted string binding (escaping rules): https://csrc.nist.gov/publications/detail/nistir/7695/final
+- Python `re` lookbehind assertions: https://docs.python.org/3/library/re.html#re.Pattern.split
