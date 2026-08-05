@@ -1333,3 +1333,49 @@ individually.
 **Further reading:**
 - End-to-end testing vs. unit/integration testing (what each level of the
   pyramid is actually for): https://martinfowler.com/articles/practical-test-pyramid.html
+
+---
+
+## 34. Final checkpoint (Task 15): the core application is complete
+
+`pytest tests/ --hypothesis-seed=0` — the exact command the spec's final
+checkpoint calls for, for deterministic first-run reproducibility — passes
+all 129 tests. That closes out every core-application task in `tasks.md`
+except the two entry-point scripts (12.4, 12.5) and everything
+deployment-related (Dockerfiles, CI), which were deliberately handed off
+rather than built here.
+
+**What actually got built, in the order the properties were proven, not
+the order tasks were numbered:** a migration runner and schema (Task 1);
+raw storage with upsert idempotence (3, Property 2); three source clients,
+each verified against real fetched data rather than assumed schemas (4);
+a full normalization pipeline with three source-specific normalizers and
+schema/round-trip/idempotence properties (5, Properties 3–5); seeded
+assets with CPEs checked against NVD's live dictionary (9); a three-stage
+matcher with a version-range property and a match-count bound (7,
+Properties 11–12); alert job creation gated by confidence and a real
+schema constraint (8, Properties 6–7); an SMTP client and a worker with
+retry/backoff/dead-letter, verified by three properties including one that
+found a genuine concurrency bug (11, Properties 8–10); an orchestrator
+tying it all together behind an advisory lock, proven via both simulated
+and real concurrent racing (12); and finally, integration tests thorough
+enough to catch a schema gap that had been silently missing since Task 1
+(14).
+
+**The throughline worth remembering, more than any single fact:** almost
+every genuinely useful finding in this build came from *verifying against
+something real* rather than reasoning from documentation or memory alone —
+a live NVD API response revealing the actual CVSS/CPE schema (section 14),
+NVD's own CPE dictionary catching a wrong vendor string (section 17), a
+`word_similarity` test against real data overturning the spec's literal
+wording (section 20), and — the largest example — real concurrent threads
+catching a race that two carefully-reasoned single-threaded tests
+structurally could not (section 31). Reasoning carefully matters, but it's
+not a substitute for checking.
+
+**Study notes index:** 34 sections across this file, each with primary-
+source reading links, covering every concept introduced during this build
+in the order it was hit. Sections 1–7 cover Task 1 (schema, config,
+migrations, property testing fundamentals); 8–18 cover storage, source
+clients, and the normalization pipeline; 19–21 cover the matcher; 22–26
+cover alerting; 27–34 cover the orchestrator and final integration.
