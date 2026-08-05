@@ -1023,3 +1023,42 @@ that failure.
   than writing them into the database): https://docs.python.org/3/library/logging.html
 - `dataclasses.replace()` (used to attach `match_result_id` onto an
   existing frozen `MatchResult` without mutating it): https://docs.python.org/3/library/dataclasses.html#dataclasses.replace
+
+---
+
+## 28. Closing the orchestrator's properties, and Checkpoint 13
+
+**Property 1** generates a random set of 1–4 fake sources, each
+independently configured to either fail or succeed with a random number of
+records, and asserts the fully general statement: every source gets a
+`Scrape_Run` row no matter what (`assert row is not None`), and each row's
+outcome matches what that source was configured to do — `failed` with a
+non-null `error_message` for the ones that raised, `succeeded` for the rest.
+`unique_by=lambda t: t[0]` on the Hypothesis list strategy keeps source
+names from colliding within one generated example (two entries named
+`"src_a"` would silently overwrite each other in the `source_clients`
+dict).
+
+**Property 14** reuses the same "hold the lock from a second real
+connection" technique as the deterministic test in section 27, but now
+across the same randomized source configurations as Property 1 — proving
+the lock-contention path is unconditional: it doesn't matter *how many*
+sources are configured or what they would have done, holding the lock
+means every single one gets skipped and zero raw findings are written,
+full stop.
+
+**Checkpoint 13, and what "two scrapers concurrently" means in a
+single-threaded test.** The checkpoint's literal wording ("start two
+scrapers concurrently") suggests two actual concurrent processes — but the
+behavior it's actually checking (does `pg_try_advisory_lock` correctly fail
+when another session holds the lock) doesn't require real concurrency to
+verify. Opening a second real Postgres connection and having *it* hold the
+lock via the blocking `pg_advisory_lock`, then running the orchestrator
+against the *first* connection, exercises the exact same code path
+(`pg_try_advisory_lock` returning false) that two truly concurrent
+scrapers would hit — deterministically and without the flakiness of
+actually racing two processes against each other.
+
+**Further reading:**
+- Hypothesis `unique_by` (deduplicating generated collection elements by a
+  key function): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.lists
