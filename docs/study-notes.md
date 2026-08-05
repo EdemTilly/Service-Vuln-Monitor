@@ -634,3 +634,36 @@ happened to already exist*.
 **Further reading:**
 - Hypothesis `st.one_of` (combining strategies): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.one_of
 - Dataclass equality (`__eq__` generated from fields, for `frozen=True` classes): https://docs.python.org/3/library/dataclasses.html#dataclasses.dataclass
+
+---
+
+## 19. Version ranges: en dash vs. hyphen is not a cosmetic choice (Task 7.1)
+
+`is_version_in_range` parses four shapes: exact (`"1.2.3"`), one-sided
+(`"< x"`, `"<= x"`, `"> x"`, `">= x"`), and closed (`"x – y"`). The closed
+range's separator is deliberately an **en dash (`–`, U+2013)**, not a plain
+hyphen (`-`) — because a plain hyphen is already meaningful *inside* a
+single version string: `"1.0.0-beta"` is one pre-release version, not a
+range from `1.0.0` to `beta`. If the closed-range regex matched on a plain
+hyphen, a version string like that would get misparsed as a range with
+nonsense bounds. Using a visually-similar-but-distinct character sidesteps
+the ambiguity entirely — and it's not an arbitrary choice on my part: the
+NVD normalizer (Task 5.2, section 14) already emits ranges with `–`
+specifically for this reason, so `version_ranges.py` just has to agree with
+what actually produces these strings.
+
+**`packaging.version.Version` is more lenient than strict PEP 440** — it
+successfully parses `"2.0-beta9"` as `2.0b9`, applying PEP 440's
+normalization rules (`beta` → `b`) rather than rejecting anything that
+isn't already in canonical form. That's what makes real-world CVE version
+strings (which are never going to be perfectly PEP-440-formatted) usable
+here at all. When parsing genuinely fails, `InvalidVersion` is caught and
+turned into `False` rather than propagating — per the spec's own
+instruction ("return False and record unparseable string"), an unparseable
+version should never accidentally count as "in range."
+
+**Further reading:**
+- `packaging.version` (PEP 440 parsing, including pre-release ordering
+  rules): https://packaging.pypa.io/en/stable/version.html
+- PEP 440 itself (the version-string standard `packaging` implements): https://peps.python.org/pep-0440/
+- En dash vs. hyphen (Unicode distinction): https://en.wikipedia.org/wiki/Dash#En_dash
