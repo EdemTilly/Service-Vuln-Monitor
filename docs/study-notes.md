@@ -723,3 +723,45 @@ database before committing to the change, not from documentation alone.
 - Python `dict` as a de-duplicating accumulator (`{asset_id: reason}` —
   the "exclude already-matched assets" pattern used across all three
   stages): https://docs.python.org/3/tutorial/datastructures.html#dictionaries
+
+---
+
+## 21. Matcher property tests: a fixture health check, and a NUL byte (Tasks 7.4, 7.5)
+
+**Property 11** isolates the matcher's version-gating behavior from
+everything else: insert one synthetic asset with a controlled version and
+CPE, generate random `(asset_version, bound_version, operator)`
+combinations, and assert the asset gets matched *if and only if*
+`is_version_in_range` independently agrees. The finding's title is
+deliberately unrelated nonsense (`"zzz-unrelated-title-zzz"`) so Stage 3's
+fuzzy matching can't produce a match that would confound a property that's
+specifically about Stages 1/2's version check.
+
+**Property 12** hit a Hypothesis health check on the first run:
+`FailedHealthCheck: uses a function-scoped fixture 'seeded_conn'`.
+Hypothesis calls the test body once per generated example *within* a
+single pytest invocation (same mechanism as section 5's Property 15), but
+a pytest fixture normally only runs once per test *function call* — so by
+default, reusing a fixture across examples is flagged as something that
+could hide bugs (if an example's run depended on a fresh fixture state,
+sharing it silently changes what's being tested). Here it's genuinely fine
+— no example mutates the `assets` table, only reads it and writes
+unrelated `match_results` rows — so the fix is Hypothesis's own documented
+escape hatch: `@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])`,
+not a workaround, but an explicit acknowledgment that this specific reuse
+is intentional.
+
+**Then Hypothesis found a second real thing**, immediately after: it
+generated `"\x00"` (a NUL byte) as a finding title, and Postgres text
+columns reject NUL bytes outright, so `word_similarity(name, %(title)s)`
+raised `DataError`. This is the exact same class of problem the raw-finding
+property test (section 8) already solved with a `_TEXT_NO_NUL` filtered
+strategy — reused that fix here rather than re-deriving it. Worth noticing:
+this is what property-based testing is *for* — a hand-written example
+would never have thought to try a NUL byte as a vulnerability title, but
+Hypothesis doesn't know it's "supposed" to avoid that, so it tries it
+anyway and finds the gap.
+
+**Further reading:**
+- Hypothesis `HealthCheck` (what each one catches and why): https://hypothesis.readthedocs.io/en/latest/reference/api.html#hypothesis.HealthCheck
+- Hypothesis + pytest fixtures interaction: https://hypothesis.readthedocs.io/en/latest/compatibility.html#pytest
