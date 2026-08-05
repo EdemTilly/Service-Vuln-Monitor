@@ -1123,3 +1123,40 @@ extract one from an existing connection object.
   Postgres's own richer internal catalog): https://www.postgresql.org/docs/current/information-schema.html
 - psycopg3 `Connection.info` (connection introspection, and what it
   deliberately does/doesn't expose): https://www.psycopg.org/psycopg3/docs/api/connections.html#psycopg.ConnectionInfo
+
+---
+
+## 30. Migration smoke tests: testing main() directly, not via subprocess (Task 14.6)
+
+Three small additions to the existing `test_migrations.py`:
+
+**`test_env_example_completeness`** checks that every required variable
+name appears in `.env.example` *and* has a comment line directly above it
+— not just that the variable is mentioned somewhere in the file. Checking
+`lines[assign_index - 1].lstrip().startswith("#")` is a simple, honest
+proxy for "has a description": it doesn't try to validate the description
+is any good, just that whoever adds a tenth required variable later can't
+forget to explain what it's for without a test noticing.
+
+**`test_startup_rejects_missing_vars` and `test_migration_runner_exits_zero`
+call `migration_runner.main()` directly, as a Python function, rather than
+shelling out to run it as a subprocess.** Both approaches can verify "exit
+code non-zero" / "exit code zero" — `main()` already returns an `int`
+specifically so it can be tested this way (see Task 1.5, section 4).
+Calling it directly is simpler, faster, and gives access to real Python
+exceptions/tracebacks if something goes wrong, instead of having to parse
+subprocess stdout/stderr and a numeric exit code with no further context.
+Subprocess testing has its place — Task 12.4/12.5's actual entry-point
+scripts will need it eventually, to prove the *whole process* starts up
+and exits correctly — but for testing the return-code logic of a function
+that's already designed to be called directly, it's unnecessary overhead.
+
+**`monkeypatch.delenv`/`monkeypatch.setenv`** temporarily modify
+`os.environ` for the duration of a single test, then automatically restore
+the original values afterward — this is why `test_startup_rejects_missing_vars`
+can freely wipe every required variable without permanently breaking the
+environment for tests that run after it in the same session.
+
+**Further reading:**
+- pytest `monkeypatch` fixture (env var manipulation specifically): https://docs.pytest.org/en/stable/how-to/monkeypatch.html#monkeypatching-environment-variables
+- `pathlib.Path.read_text` / `splitlines()`: https://docs.python.org/3/library/pathlib.html#pathlib.Path.read_text
