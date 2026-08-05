@@ -1304,3 +1304,32 @@ here.
   the container in/out as a cause): https://docs.docker.com/reference/cli/docker/stats/
 - Hypothesis's own guidance on expensive test setup and reusing
   fixtures/state across examples: https://hypothesis.readthedocs.io/en/latest/database.html
+
+---
+
+## 33. Closing Task 14: real SMTP end-to-end, and Property 13 (14.4, 14.5)
+
+**`test_smtp_end_to_end`** is the single most complete test in this
+project: a fixture NVD finding goes through `run_scrape_cycle` (store,
+normalize, match, create alert job) and then `claim_and_send` (claim,
+deliver via a real `SmtpClient` talking to `conftest.py`'s real fake SMTP
+server), and the test asserts on the actual bytes the fake server
+received — not on any intermediate return value. It caught one thing
+worth remembering while writing it: the fixture CVE record has no
+`cisaVulnerabilityName`, so per section 14's documented fallback, the
+delivered email's "finding title" is the CVE ID (`CVE-2099-4242`), not the
+description text — an assertion against the description would have failed
+for a reason unrelated to what the test is actually checking.
+
+**Property 13** runs `run_scrape_cycle` twice against the *same* generated
+record and asserts `match_results`/`alert_jobs` counts are identical after
+both runs, and `raw_findings.last_seen_at` only ever moves forward. This
+is the property that ties together nearly every idempotence guarantee
+built earlier in this project — Property 2 (raw finding upsert, section 8),
+Property 5 (normalized finding upsert, section 18) — and confirms they
+compose correctly end-to-end through the *whole* pipeline, not just
+individually.
+
+**Further reading:**
+- End-to-end testing vs. unit/integration testing (what each level of the
+  pyramid is actually for): https://martinfowler.com/articles/practical-test-pyramid.html
