@@ -31,10 +31,12 @@ def conn():
     run_migrations(DATABASE_URL)
     connection = psycopg.connect(DATABASE_URL)
     with connection.cursor() as cur:
+        cur.execute("DELETE FROM alert_attempts")
         cur.execute("DELETE FROM alert_jobs")
         cur.execute("DELETE FROM match_results")
         cur.execute("DELETE FROM normalized_findings")
         cur.execute("DELETE FROM raw_findings")
+        cur.execute("DELETE FROM asset_aliases")
         cur.execute("DELETE FROM assets")
     connection.commit()
     yield connection

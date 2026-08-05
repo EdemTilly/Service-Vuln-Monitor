@@ -538,3 +538,47 @@ extra `else` needed.
 - Python exception chaining (`raise ... from exc`, used so the original
   error isn't lost inside `NormalizationError`): https://docs.python.org/3/tutorial/errors.html#exception-chaining
 - Dispatch-table pattern (dict of callables instead of if/elif chains): https://docs.python.org/3/faq/design.html#why-isn-t-there-a-switch-or-case-statement-in-python
+
+---
+
+## 17. Verifying CPEs against the real dictionary, and a cross-test pollution bug (Task 9.1)
+
+**nginx's registered CPE vendor is `igor_sysoev`, not `nginx`.** Queried
+NVD's live CPE dictionary (`services.nvd.nist.gov/rest/json/cpes/2.0`) for
+all five seed products before writing anything, rather than guess —
+PostgreSQL, OpenSSL, Apache HTTP Server, and Linux kernel all matched the
+obvious guess (`postgresql:postgresql`, `openssl:openssl`,
+`apache:http_server`, `linux:linux_kernel`), but nginx's real CPE is
+`cpe:2.3:a:igor_sysoev:nginx:...` — registered under the original author's
+name, a historical artifact of how nginx was catalogued early on. Seeding
+the wrong vendor string would have silently broken CPE-exact matching
+(Task 7's Stage 1) for this asset specifically, in a way that would be easy
+to miss until a real nginx CVE failed to match.
+
+**A real bug this task exposed: two integration test fixtures cleaning up
+in the wrong order.** `test_repositories.py`'s fixture deleted `assets`
+without first deleting `asset_aliases` — harmless *while no test populated
+aliases*, but the moment `test_seed.py` (which inserts real aliases) ran in
+the same database, a leftover `asset_aliases` row from a prior run caused
+`test_repositories.py`'s cleanup to fail with a foreign-key violation on
+the *next* run. Same root cause hit `test_seed.py`'s own fixture first, one
+level removed: a leftover `match_results` row (from `test_repositories.py`)
+blocked *its* asset cleanup.
+
+**Why this happened, structurally:** every integration test file connects
+to the same real, persistent Postgres database and cleans up at fixture
+*setup* (before the test), not teardown (after it) — so each file's
+cleanup has to anticipate every foreign key that could point at the rows
+it's about to delete, including rows left behind by a completely different
+test file's previous run. Running the full suite **twice in a row**
+(rather than once) is what actually proves a fixture ordering fix worked —
+a single clean run doesn't rule out state a second run would trip over.
+This is exactly the gap Task 14.1's `conftest.py` (a shared `db_conn`
+fixture that spins up a fresh schema per test session) is meant to close
+permanently — noting it here since we're not there yet.
+
+**Further reading:**
+- NVD CPE Dictionary / CPE API 2.0: https://nvd.nist.gov/products/cpe
+- Package URL (PURL) spec, including the `generic` type used here for
+  software with no language-specific package manager: https://github.com/package-url/purl-spec
+- Postgres foreign key constraints and `ON DELETE` behavior: https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK
