@@ -872,3 +872,52 @@ same socket/controller alive avoids that gap entirely).
 - `aiosmtpd` Controller and Handler API: https://aiosmtpd.readthedocs.io/en/latest/controller.html
 - Python `smtplib`: https://docs.python.org/3/library/smtplib.html
 - `email.message.EmailMessage` (the modern email-construction API, replacing the older `email.mime` classes): https://docs.python.org/3/library/email.message.html
+
+---
+
+## 25. The alert worker: claiming one job at a time, on purpose (Task 11.2)
+
+**`SELECT ... FOR UPDATE SKIP LOCKED`** is Postgres's building block for a
+job queue: it locks the selected row(s) for this transaction, and any
+*other* transaction running the same query simply skips rows already
+locked elsewhere instead of blocking on them. That's what makes two worker
+processes safe to run concurrently against the same table — they never
+fight over the same row, they just each get whatever's still unlocked.
+
+**Why `claim_and_send` claims and processes jobs one at a time in a loop,
+rather than claiming a whole batch up front:** a `FOR UPDATE` lock is held
+for as long as its transaction stays open. If claiming meant "lock 10 jobs,
+then send 10 emails, then commit," the lock on job #2 would sit there for
+the entire time job #1's SMTP call is in flight — and a slow or hanging
+SMTP server would block *every other worker* from claiming job #2, even
+though nothing about job #2 has anything to do with job #1's problem.
+Claiming one job (short transaction, commits immediately), *then* doing the
+slow network call *outside* any open transaction, then recording the
+outcome (another short transaction) means a lock is only ever held for the
+handful of milliseconds a local DB write takes — never for the unpredictable
+duration of a network call. This is the same principle as Task 3's
+"store first, interpret later," applied to concurrency instead of data
+integrity: keep the thing holding a lock as short as possible.
+
+**The backoff formula uses the *post-increment* attempt count.** The spec
+states `next_attempt_at = now() + min(5 × 2^attempts, 240) min` without
+saying whether "attempts" means the count before or after this failure is
+recorded — read as post-increment (attempt 1 → 10min, attempt 2 → 20min,
+attempt 3 → 40min, ...), since that's the value actually being written to
+the row in the same statement, and it's the more standard exponential
+backoff progression (delay grows with each additional failure, not
+starting already-doubled on the first one).
+
+**Testing with a hand-written fake instead of `aiosmtpd`, unlike Task
+11.1's test.** `_FakeSmtpClient` just duck-types `send_email()` and can be
+told to always succeed or always raise `SmtpDeliveryError` — no real
+network involved. This is the right tool *here* because these tests are
+about the worker's own logic (claiming, retry counting, backoff math,
+dead-lettering), not about whether SMTP delivery itself works — that was
+already proven by section 24's real-server test. Using a real SMTP server
+again here would just add setup cost without testing anything new.
+
+**Further reading:**
+- Postgres `SELECT ... FOR UPDATE SKIP LOCKED` (the job-queue pattern): https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
+- Exponential backoff (general concept, why it grows rather than staying constant): https://en.wikipedia.org/wiki/Exponential_backoff
+- Python `datetime.timedelta` and its automatic mapping to Postgres `INTERVAL` in psycopg3: https://www.psycopg.org/psycopg3/docs/basic/adapt.html#date-time-types-adaptation
