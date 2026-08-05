@@ -963,3 +963,63 @@ becoming flaky over a few milliseconds of natural drift.
 - Testing time-sensitive code without exact-equality assertions (a general
   pattern, not specific to any one library) — search "flaky time assertion
   tolerance window" for further examples if this comes up again.
+
+---
+
+## 27. The orchestrator: where every earlier piece finally gets wired together (Task 12.1)
+
+`run_scrape_cycle` doesn't introduce much new machinery — it's almost
+entirely composition of things already built: `upsert_raw_finding` (3.1),
+`normalize` (5.4), `upsert_normalized_finding`/`upsert_match_result` (3.3),
+`match_finding` (7.3), `create_alert_jobs_for_match` (8.1). The interesting
+design decisions are all about *failure boundaries* — where an error is
+allowed to stop what, and where it must not.
+
+**Two failure boundaries, deliberately at different scopes.**
+`_process_record` catches two *specific* exception types close to where
+they happen (a JSON-serialization `TypeError`/`ValueError` around storage;
+`NormalizationError` around normalization) — anything else escapes.
+`_run_source` then catches *any* exception at all, around the entire
+fetch-and-process loop for one source. That asymmetry is the point: known,
+expected failure modes are handled precisely and let the record's siblings
+keep processing; anything unexpected is still contained, but only at the
+coarser "this whole source failed" level, so a bug that isn't a known
+failure mode yet doesn't crash the whole scrape cycle — it just marks one
+source `failed` and moves on to the next.
+
+**The advisory lock is session-scoped, not transaction-scoped, and that
+distinction matters for correctness.** Postgres has both
+`pg_try_advisory_lock` (held until explicitly unlocked, or the session/
+connection ends) and `pg_advisory_xact_lock` (auto-released at commit or
+rollback). The spec calls for the session-scoped one, which is *why*
+`_release_advisory_lock` has to run in a `finally` block — nothing about
+committing the surrounding work would release it automatically. Missing
+that `finally` would mean one crashed scrape cycle permanently wedges every
+future one behind a lock nothing will ever release, until the connection
+itself closes.
+
+**`Scrape_Run.started_at`/`finished_at` are captured in Python, not via two
+separate SQL statements.** The schema's `status` column has a `CHECK`
+constraint listing only terminal values (`succeeded`/`failed`/`skipped`) —
+there's no `'running'` state to insert as a placeholder while work is in
+progress. So rather than INSERT-then-UPDATE (which the task's wording
+suggests but the schema can't represent), the orchestrator captures
+`started_at = datetime.now(timezone.utc)` in Python right before calling
+`client.fetch()`, does all the work, then does one single INSERT with the
+complete, final row once the outcome is known. Same end result — an
+accurate start and finish time — reached by working with the schema's
+actual constraint instead of against it.
+
+**Test fixture note:** `test_lock_contention_skips_every_source` opens a
+*second* real connection and calls `pg_advisory_lock` (the blocking
+variant, not `pg_try_advisory_lock`) to genuinely hold the lock from
+outside the code under test — this is what lets the test observe
+`pg_try_advisory_lock` actually failing to acquire, rather than mocking
+that failure.
+
+**Further reading:**
+- Postgres advisory locks, including the session-vs-transaction distinction: https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS
+- Python `logging` module (used for the per-record warnings here, rather
+  than writing them into the database): https://docs.python.org/3/library/logging.html
+- `dataclasses.replace()` (used to attach `match_result_id` onto an
+  existing frozen `MatchResult` without mutating it): https://docs.python.org/3/library/dataclasses.html#dataclasses.replace
