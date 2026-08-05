@@ -667,3 +667,59 @@ version should never accidentally count as "in range."
   rules): https://packaging.pypa.io/en/stable/version.html
 - PEP 440 itself (the version-string standard `packaging` implements): https://peps.python.org/pep-0440/
 - En dash vs. hyphen (Unicode distinction): https://en.wikipedia.org/wiki/Dash#En_dash
+
+---
+
+## 20. The matcher: three stages, one real bug, and one spec deviation (Task 7.3)
+
+**The three stages, and why each excludes what the previous one caught:**
+Stage 1 (CPE/PURL exact) runs first; Stage 2 (loose vendor/product/name)
+only considers assets *not* already matched in Stage 1; Stage 3 (fuzzy)
+only considers assets not matched in either. This is what makes "each
+`(finding, asset)` pair produces at most one result" true by construction
+rather than needing a dedup step afterward — an asset can only ever be
+matched once, at its single highest-confidence tier.
+
+**Why Stage 3 is the *only* stage that can ever match Exploit-DB or Full
+Disclosure findings at all.** Stages 1 and 2 both operate on
+`finding.affected_products` — and as sections 15 and 17 covered, Exploit-DB
+and Full Disclosure normalizers always set that to `[]`, honestly, because
+neither source provides structured product data. That's not a gap to fix
+later; it's structural. Stage 3 (fuzzy title matching) is the *only* path
+those two sources have to ever produce a match, which is worth
+understanding before wondering why an Exploit-DB finding "only" got a low-
+confidence match — it's the only kind it's capable of getting.
+
+**A real off-by-one bug this task caught.** CPE 2.3 format is
+`cpe:2.3:part:vendor:product:version:...` — version is index **5**, not 4
+(index 4 is `product`). The first version of `_cpe_product_identity`
+wildcarded index 4, silently comparing the wrong field. The bug didn't
+crash anything — it just made Stage 1 CPE matching never actually match a
+version-pinned seed CPE against a version-wildcarded finding CPE, so every
+test case that should have been "high confidence" fell through to Stage 2
+("medium confidence") instead. It was caught because the integration test
+asserted the *exact* expected confidence tier ("high"), not just "matched
+something" — a looser assertion (`asset_id in matched`) would have passed
+with the bug still in place, silently validating the wrong stage.
+
+**A deliberate deviation from the task's literal wording: `word_similarity()`
+instead of `similarity()`.** Tested both against a real, unambiguous case
+before choosing: `similarity('nginx', 'nginx 1.25.3 - stack buffer overflow
+in chunked reader')` scored **0.115** — *below* the spec's own 0.3
+threshold, meaning plain `similarity()` would silently reject a title that
+literally contains the product name. `word_similarity('nginx', ...)` on the
+same input scored **1.0**. The difference: `similarity()` compares two
+strings' *overall* trigram overlap, penalized by total length — comparing a
+5-character product name against a 60-character title is inherently
+unfavorable no matter how cleanly the name appears in it.
+`word_similarity(word, text)` instead finds the best-matching *substring*
+of `text`, which is the actual shape of this problem (a short asset name
+vs. a longer finding title). Verified with live queries against the running
+database before committing to the change, not from documentation alone.
+
+**Further reading:**
+- `pg_trgm`'s `similarity()` vs. `word_similarity()` (the actual functions,
+  not just the extension): https://www.postgresql.org/docs/current/pgtrgm.html#PGTRGM-FUNCS-OPS
+- Python `dict` as a de-duplicating accumulator (`{asset_id: reason}` —
+  the "exclude already-matched assets" pattern used across all three
+  stages): https://docs.python.org/3/tutorial/datastructures.html#dictionaries
