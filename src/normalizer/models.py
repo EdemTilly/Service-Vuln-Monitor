@@ -6,9 +6,10 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal, Optional, get_args
 
 Severity = Literal["Critical", "High", "Medium", "Low", "None", "Unknown"]
+VALID_SEVERITIES: frozenset[str] = frozenset(get_args(Severity))
 
 
 @dataclass(frozen=True)

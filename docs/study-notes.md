@@ -582,3 +582,55 @@ permanently — noting it here since we're not there yet.
 - Package URL (PURL) spec, including the `generic` type used here for
   software with no language-specific package manager: https://github.com/package-url/purl-spec
 - Postgres foreign key constraints and `ON DELETE` behavior: https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK
+
+---
+
+## 18. One generator, three sources, three properties (Tasks 5.5–5.7, Checkpoint 6)
+
+`tests/strategies.py` holds `raw_findings_from_any_source()`: a single
+Hypothesis strategy that, per generated example, picks one of the three
+sources and builds a raw payload shaped correctly for that source's
+normalizer. `st.one_of(a, b, c)` is how Hypothesis expresses "generate from
+strategy A, B, or C, chosen randomly per example" — so a single `@given`
+decorator ends up exercising all three normalizers across its ~100 runs
+without three separate test functions.
+
+**Why the generated data stays deliberately simple** (safe alphanumeric
+text, not full Unicode fuzzing): these three properties are about
+*structural* guarantees — does severity always land in the valid set, does
+the round-trip preserve data, does upserting twice still mean one row —
+not about edge-case string handling. That finer-grained fuzzing already
+happened in each normalizer's own unit tests (e.g. the escaped-colon CPE
+test, the HTML-entity-unescaping test). Reusing an unconstrained generator
+here would mostly generate noise that obscures which property actually
+failed.
+
+**Property 3 (schema uniformity)** checks two universal invariants
+(`severity` always in `VALID_SEVERITIES`, `external_id` never empty) plus
+one source-specific check: for NVD records specifically, every `vulnerable:
+true` CPE in the generated `configurations` must show up in
+`finding.affected_products`. Exploit-DB and Full Disclosure are exempted
+from that check since — as sections 15 and 17 covered — they legitimately
+never populate CPEs at all.
+
+**Property 4 (round-trip)** is now almost trivial to state given the
+dataclass groundwork from Task 5.1: `normalize(record)`, serialize with
+`to_json()`, deserialize with `from_json()`, and just compare the two
+objects with `==` — a frozen dataclass gets structural equality for free,
+so this one assertion covers "every field survives the trip."
+
+**Property 5 (upsert idempotence)** is the one property test here that
+needs the real database — it's not really about normalization at all, it's
+about `upsert_normalized_finding`'s `ON CONFLICT` behavior (same shape as
+Property 2 in section 8), just fed by the normalizer's output instead of a
+hand-built record.
+
+**Checkpoint 6, in practice:** ran the full suite twice back-to-back (62/62
+both times) rather than once, following directly from the cross-test
+pollution bug found in section 17 — a single passing run doesn't prove a
+fixture cleans up correctly, only that it worked against *whatever state
+happened to already exist*.
+
+**Further reading:**
+- Hypothesis `st.one_of` (combining strategies): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.one_of
+- Dataclass equality (`__eq__` generated from fields, for `frozen=True` classes): https://docs.python.org/3/library/dataclasses.html#dataclasses.dataclass
