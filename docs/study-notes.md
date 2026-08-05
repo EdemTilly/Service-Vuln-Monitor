@@ -833,3 +833,42 @@ property is meant to guard.
 **Further reading:**
 - Hypothesis `st.one_of` / `st.builds` for constructing structured random
   objects (used throughout `_findings()` here): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.builds
+
+---
+
+## 24. Testing against a real fake server instead of mocking (Task 11.1)
+
+`SmtpClient` itself is small — build an `EmailMessage`, open an
+`smtplib.SMTP` connection, log in, send, and translate any
+`smtplib.SMTPException`/`OSError` into one `SmtpDeliveryError` so callers
+(the alert worker, Task 11.2) have a single exception type to handle
+regardless of whether the failure was a bad connection, bad credentials, or
+a rejected send.
+
+**The test doesn't mock `smtplib` — it runs a real (fake) SMTP server.**
+`aiosmtpd.controller.Controller` starts an actual `SMTP`-protocol server in
+a background thread; a small `_CapturingHandler` records every message
+that arrives via `handle_DATA`. The test then makes `SmtpClient` talk to
+that real server over a real socket on `localhost`, and asserts on what the
+server actually received — `mail_from`, `rcpt_tos`, and the raw message
+content. This is a meaningfully different (stronger) guarantee than mocking
+`smtplib.SMTP` and asserting `login()`/`send_message()` were *called*: a
+mock only proves our code called the right methods with the right
+arguments; a real fake server proves those calls actually produce a valid
+SMTP conversation that a real mail server would accept. The trade-off is
+setup cost (spinning up a threaded server, picking a free port) — worth it
+here because email delivery has enough protocol-level ways to get subtly
+wrong (`MAIL FROM` vs. the message's `From:` header not matching, AUTH
+sequencing) that "the mock was called" wouldn't actually catch much.
+
+**`_free_port()` binds to port 0** and lets the OS assign an unused port,
+then reads it back with `getsockname()` — this is the standard way to grab
+an ephemeral free port without a race condition (asking the OS for *a*
+free port and then trying to reuse that exact number a moment later can
+lose the port to something else in between; binding once and keeping the
+same socket/controller alive avoids that gap entirely).
+
+**Further reading:**
+- `aiosmtpd` Controller and Handler API: https://aiosmtpd.readthedocs.io/en/latest/controller.html
+- Python `smtplib`: https://docs.python.org/3/library/smtplib.html
+- `email.message.EmailMessage` (the modern email-construction API, replacing the older `email.mime` classes): https://docs.python.org/3/library/email.message.html
