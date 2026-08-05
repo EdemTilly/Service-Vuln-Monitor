@@ -921,3 +921,45 @@ again here would just add setup cost without testing anything new.
 - Postgres `SELECT ... FOR UPDATE SKIP LOCKED` (the job-queue pattern): https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
 - Exponential backoff (general concept, why it grows rather than staying constant): https://en.wikipedia.org/wiki/Exponential_backoff
 - Python `datetime.timedelta` and its automatic mapping to Postgres `INTERVAL` in psycopg3: https://www.psycopg.org/psycopg3/docs/basic/adapt.html#date-time-types-adaptation
+
+---
+
+## 26. Closing Task 11: properties without a shared pytest fixture
+
+**A different fixture pattern than sections 21/23's `suppress_health_check`
+approach.** Those earlier property tests took a pytest fixture as a
+parameter and suppressed Hypothesis's warning about reusing it across
+examples. Here, `_fresh_connection()` is called directly *inside* each
+`@given`-decorated function body instead of being injected as a fixture
+argument — so every generated example gets a genuinely fresh connection
+and a genuinely clean database, no suppression needed at all. Both
+patterns are legitimate; which one fits depends on whether examples
+actually need isolation from each other. Property 8 here specifically
+needs it: it's asserting that *untouched* jobs stay byte-for-byte
+unchanged, so leftover state from a previous example bleeding in would be
+exactly the kind of bug this property exists to catch.
+
+**Property 8's "untouched" assertion is the interesting half, not the
+"claimed" half.** It's easy to assert a job that *should* be claimed ends
+up `sent`. It's easy to *forget* to assert that a job which shouldn't be
+touched — wrong status, or due in the future — truly has zero side
+effects: same status, `claimed_at` still `NULL`. A worker that claimed
+ineligible jobs but silently no-op'd on them would still pass a test that
+only checks the eligible ones.
+
+**Property 9 uses a time-tolerance window (`< 60` seconds), not exact
+equality**, when checking `next_attempt_at` against the expected backoff
+time — because the property test computes its "expected" timestamp with
+its own separate `datetime.now(timezone.utc)` call, microseconds after the
+worker computed *its* `now()` inside the SQL `UPDATE`. Two real clock reads
+of "now" from two different processes are never going to be
+bit-for-bit identical; asserting they're within the same minute is the
+correct way to check "is this the right backoff duration" without the test
+becoming flaky over a few milliseconds of natural drift.
+
+**Further reading:**
+- Hypothesis + database property testing patterns (fixture vs. inline
+  setup trade-offs): https://hypothesis.readthedocs.io/en/latest/database.html
+- Testing time-sensitive code without exact-equality assertions (a general
+  pattern, not specific to any one library) — search "flaky time assertion
+  tolerance window" for further examples if this comes up again.
