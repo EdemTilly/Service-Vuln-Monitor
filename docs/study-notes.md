@@ -806,3 +806,30 @@ still gets caught even though `NULL` never can be.
 - Dataclasses with a default field value (`match_result_id: int | None =
   None`, letting `MatchResult` be constructed both with and without a
   persisted id): https://docs.python.org/3/library/dataclasses.html#default-factory-functions
+
+---
+
+## 23. Closing Task 8: two properties, one combined "contains" assertion
+
+**Property 6** generates every combination of confidence (`high`/`medium`/
+`low`) and owner_email (empty, whitespace, or a realistic address) against
+random findings, and asserts the created-or-not outcome always matches
+`confidence in ("high", "medium") and owner_email.strip() != ""` — stated
+directly as a boolean expression mirroring the gating logic itself, so the
+property is really "does the database end up in the state the gating logic
+promised," not just "does the function return what I expect."
+
+**Property 7's assertion strategy: check `subject + " " + body` together**
+rather than asserting against each field separately. The spec only
+requires that asset name, version, finding title, CVSS score, confidence,
+source, and match reason all appear *somewhere* in the alert content — not
+that each one lives in a specific one of the two fields. Concatenating
+first and asserting membership against the combined string means the test
+doesn't silently start failing if a future edit moves, say, the source name
+from the body into the subject line; it only fails if information is
+genuinely missing from the alert entirely, which is the actual thing this
+property is meant to guard.
+
+**Further reading:**
+- Hypothesis `st.one_of` / `st.builds` for constructing structured random
+  objects (used throughout `_findings()` here): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.builds
