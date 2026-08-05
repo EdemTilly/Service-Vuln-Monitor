@@ -1062,3 +1062,64 @@ actually racing two processes against each other.
 **Further reading:**
 - Hypothesis `unique_by` (deduplicating generated collection elements by a
   key function): https://hypothesis.readthedocs.io/en/latest/data.html#hypothesis.strategies.lists
+
+---
+
+## 29. Task 14 begins: a shared conftest, and a real gap the thorough schema test caught (14.1, 14.2)
+
+**`tests/conftest.py`** now holds `db_conn` (migrated connection) and
+`smtp_server` (real fake SMTP server, same pattern as Task 11.1's test)
+as shared fixtures, plus a global Hypothesis profile
+(`max_examples=100`). Worth being upfront about scope: roughly twenty
+existing integration test files already have their own inline
+connect-and-clean-up setup, predating this conftest, and none of them were
+retrofitted to use `db_conn` — that would mean touching every already-passing
+test file for a purely cosmetic win this late in the build. New tests from
+here on use the shared fixtures; existing ones keep what already works.
+
+**Writing `test_db_schema.py` immediately found a real, previously-hidden
+gap: `idx_normalized_findings_desc_fts` — the full-text-search index Task
+1.4's own original spec called for — was never actually created.**
+Migration `0004` has the table and one other index, but the FTS index
+itself is simply absent. Nothing in the existing test suite had ever
+checked for it by name; `test_migrations_create_all_required_tables` (Task
+1.6) only checks that *tables* exist, not that specific *indexes* do. This
+is exactly why Task 1.4's spec bullet said to add trigram/FTS indexes
+"alongside the fuzzy matcher that uses them" — but the FTS index doesn't
+have a consumer yet in this codebase (nothing currently runs a `tsvector`
+search against `description`), so its absence caused no test failures
+anywhere, silently, until a test was written that actually asserted its
+existence by name.
+
+**The fix is a new migration (`0008`), not an edit to `0004`.** Editing an
+already-applied migration file doesn't retroactively fix a database that
+already ran it — `schema_migrations` already has `0004` recorded, so the
+runner would skip it forever, edit or no edit (see section 4). The only
+correct fix for a schema gap discovered after the fact is a new migration
+that adds what's missing.
+
+**Querying `information_schema` and `pg_catalog` directly, rather than
+re-checking against the `.sql` files** is deliberate: the test's job is to
+verify what the *database itself* actually ended up with after running
+migrations, not to re-parse the same SQL that produced it (which would
+just prove the SQL says what the SQL says, not that it worked). Unique
+constraints needed two separate queries combined — `CREATE UNIQUE INDEX`
+(what most of this project's `.sql` files use) doesn't register a named
+row in `information_schema.table_constraints` the way an explicit `UNIQUE`
+column constraint does, so `pg_index`/`pg_class`/`pg_attribute` (Postgres's
+own lower-level catalog tables) were needed to see indexes-that-happen-to-
+be-unique as well as named `UNIQUE` constraints.
+
+**`Connection.info.dsn` deliberately omits the password** when displaying
+connection info back to you — a real security feature, not a bug — so
+reconnecting with a DSN read back off an existing connection silently loses
+credentials. The fix was simply to keep using the module's own
+`DATABASE_URL` constant for a fresh connection, rather than trying to
+extract one from an existing connection object.
+
+**Further reading:**
+- Postgres full-text search and `tsvector`/`to_tsvector`: https://www.postgresql.org/docs/current/textsearch-intro.html
+- `information_schema` vs. `pg_catalog` (the SQL-standard view layer vs.
+  Postgres's own richer internal catalog): https://www.postgresql.org/docs/current/information-schema.html
+- psycopg3 `Connection.info` (connection introspection, and what it
+  deliberately does/doesn't expose): https://www.psycopg.org/psycopg3/docs/api/connections.html#psycopg.ConnectionInfo
