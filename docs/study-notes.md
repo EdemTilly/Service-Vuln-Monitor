@@ -1379,3 +1379,54 @@ in the order it was hit. Sections 1–7 cover Task 1 (schema, config,
 migrations, property testing fundamentals); 8–18 cover storage, source
 clients, and the normalization pipeline; 19–21 cover the matcher; 22–26
 cover alerting; 27–34 cover the orchestrator and final integration.
+
+---
+
+## 35. The two entry-point scripts (Tasks 12.4, 12.5)
+
+`src/scraper/scheduler.py` and `src/worker/main.py` are the actual
+processes a container would run — everything built before this was a
+library of functions something else calls. Both follow the same shape:
+load config, run migrations, connect, then loop forever — and both split
+that indefinite loop out from `main()` into a separately callable
+`run_forever(..., iterations=None)`, specifically so it's testable.
+
+**Why the `iterations` parameter exists at all:** `main()` itself calls
+`run_forever()` with no bound, exactly as production needs it to — start
+once, run until the process is killed. That's fundamentally untestable
+directly (a test calling the real infinite loop would just hang forever).
+Splitting the loop body into its own function with an optional bound lets
+a test call `run_forever(conn, client, config, iterations=3)` and get a
+function that actually returns, while `main()`'s own contract (call it,
+it runs forever) is completely unchanged. The alternative — mocking
+`time.sleep` to raise after N calls, or running the real `main()` in a
+subprocess with a timeout and killing it — would both work, but add real
+complexity for a problem this parameter solves directly.
+
+**The worker's poll interval is intentionally asymmetric.** A poll that
+finds work loops again *immediately* (no sleep) — if there are 50 pending
+jobs, the worker drains them back-to-back rather than trickling one out
+every 5 seconds. A poll that finds nothing waits
+`_IDLE_POLL_INTERVAL_SECONDS` (5s) before checking again, so an idle
+worker doesn't busy-loop hammering the database with empty `SELECT ...
+FOR UPDATE SKIP LOCKED` queries. The scraper's loop is simpler by
+contrast — it always sleeps the full `SCRAPE_INTERVAL_HOURS` between
+cycles regardless of outcome, since scraping is inherently periodic
+(there's no equivalent notion of "more scraping work is immediately
+available" the way there is for a job queue).
+
+**A test bug caught here was one already seen twice before in this
+session:** forgetting to delete `alert_attempts` before `alert_jobs` in a
+cleanup block, hitting the exact same foreign-key violation as sections
+17 and 21. Third time this specific ordering mistake has appeared across
+this build — worth naming as a recurring trap rather than three unrelated
+incidents: any cleanup touching `alert_jobs` needs `alert_attempts`
+deleted first, every time, because nothing enforces that ordering except
+remembering it.
+
+**Further reading:**
+- The "bounded loop for testability" pattern in general — not specific to
+  this project, but a genuinely reusable technique for anything meant to
+  run forever in production: give the loop body its own function with an
+  optional iteration/time bound, and let the "forever" caller be the thin
+  one-line wrapper.
