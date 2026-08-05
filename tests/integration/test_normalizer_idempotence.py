@@ -19,12 +19,18 @@ DATABASE_URL = os.environ.get(
     "postgresql://vuln_monitor:vuln_monitor@localhost:5432/vuln_monitor",
 )
 
+# Run once at import time, not per Hypothesis example -- run_migrations()
+# is idempotent, but re-checking an already-fully-migrated schema up to
+# max_examples times per test adds real, needless overhead across dozens
+# of property tests (measured ~68ms/call; see study-notes for the full
+# investigation this came out of).
+run_migrations(DATABASE_URL)
+
 
 # Feature: vulnerability-monitor, Property 5: Normalised finding upsert idempotence
 @given(raw_findings_from_any_source(), st.integers(min_value=1, max_value=5))
 @settings(max_examples=25, deadline=None)
 def test_normalized_finding_upsert_idempotence(record, times):
-    run_migrations(DATABASE_URL)
     finding = normalize(record)
 
     with psycopg.connect(DATABASE_URL) as conn:

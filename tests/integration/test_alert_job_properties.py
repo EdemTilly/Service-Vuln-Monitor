@@ -22,6 +22,8 @@ DATABASE_URL = os.environ.get(
     "postgresql://vuln_monitor:vuln_monitor@localhost:5432/vuln_monitor",
 )
 
+run_migrations(DATABASE_URL)  # once at import time, not per example -- see study-notes
+
 _TEXT_NO_NUL = st.text(min_size=1, max_size=20).filter(lambda s: "\x00" not in s)
 
 
@@ -91,7 +93,6 @@ def _setup(conn, confidence, owner_email, finding) -> tuple[MatchResult, Asset]:
 @given(_confidences(), _owner_emails(), _findings())
 @settings(max_examples=100, deadline=None)
 def test_confidence_gates_alert_job_creation(confidence, owner_email, finding):
-    run_migrations(DATABASE_URL)
     with psycopg.connect(DATABASE_URL) as conn:
         match, asset = _setup(conn, confidence, owner_email, finding)
 
@@ -110,7 +111,6 @@ def test_confidence_gates_alert_job_creation(confidence, owner_email, finding):
 @given(st.sampled_from(["high", "medium"]), _findings())
 @settings(max_examples=100, deadline=None)
 def test_alert_job_content_completeness(confidence, finding):
-    run_migrations(DATABASE_URL)
     with psycopg.connect(DATABASE_URL) as conn:
         match, asset = _setup(conn, confidence, "owner@example.com", finding)
 

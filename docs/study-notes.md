@@ -1160,3 +1160,147 @@ environment for tests that run after it in the same session.
 **Further reading:**
 - pytest `monkeypatch` fixture (env var manipulation specifically): https://docs.pytest.org/en/stable/how-to/monkeypatch.html#monkeypatching-environment-variables
 - `pathlib.Path.read_text` / `splitlines()`: https://docs.python.org/3/library/pathlib.html#pathlib.Path.read_text
+
+---
+
+## 31. A real race condition, caught by finally writing genuine concurrency tests (Task 14.3)
+
+Every earlier "concurrency" test in this project (the advisory-lock tests
+in sections 21 and 28) actually simulated contention deterministically — a
+second real connection holds a lock, then the code under test tries to
+acquire it. That's a legitimate technique, but it can't catch bugs that
+only appear when work is genuinely interleaved in real time. Task 14.3
+asked for that: real `threading.Thread`s actually racing against the same
+database. It found something the simulated tests structurally could not.
+
+**The bug:** `claim_and_send`'s claiming query filtered on
+`status = 'pending'`, and `_claim_one_job` set `claimed_at` and committed
+immediately — deliberately, so the row lock wouldn't be held across the
+slow SMTP call (section 25's whole design point). But nothing in the
+*query* ever checked `claimed_at`. The moment that commit released the row
+lock, the row was sitting there with `status` still `'pending'` and no
+lock on it at all — legitimately visible and claimable by a second worker,
+even though the first worker was still "holding" it in every sense that
+mattered except the one the database actually enforced. With 3 threads and
+10 jobs, this surfaced as `sum(results.values())` landing at 11, 12, or 13
+instead of exactly 10 — the same physical row getting claimed, sent, and
+counted by more than one worker. **The fix:** the claiming query also
+requires `claimed_at IS NULL`; `_record_failure`'s retry path resets
+`claimed_at` back to `NULL` when handing a job back to `'pending'`, or a
+retried job would become permanently unclaimable after its first attempt.
+
+**Why the two deterministic-simulation tests earlier never caught this:**
+they only ever had *one* worker actually calling `claim_and_send` at a
+time — a second connection just held a lock from outside, it never called
+the function under test concurrently with another caller. The bug needed
+two *callers* of `claim_and_send` genuinely overlapping in time to surface
+at all. This is the general argument for real concurrency tests
+existing alongside simulated ones, not instead of them: simulated tests
+are faster, more deterministic, and easier to reason about, but they
+verify a narrower slice of behavior than "what happens when this actually
+runs concurrently."
+
+**How the bug was actually found — a hand-rolled diagnostic, not a lucky
+guess.** The first sign was just a failing assertion
+(`sum(results.values()) == job_count` off by 1–3). Ruling out causes
+methodically: a bare-SQL reimplementation of the exact same claiming query
+was tested standalone first and worked perfectly (proving `SKIP LOCKED`
+itself is sound); then the real `claim_and_send` function was tested
+standalone and also worked; only *inside pytest*, running the exact same
+code, did it fail — and even then, inconsistently, sometimes passing. That
+inconsistency (correct one run, wrong the next, same code, same test) is
+the signature of a genuine race rather than a deterministic logic error —
+a deterministic bug fails the same way every time. Temporarily
+instrumenting the actual claiming loop with per-thread ID logging (not
+guessing from the outside) turned up the direct evidence: two different
+threads' claimed-ID lists shared entries. That's what made the fix
+obvious instead of a guess.
+
+**A second, unrelated problem the same debugging pass surfaced: a test
+bug in the scraper-concurrency test, mistaken at first for a second real
+bug.** `test_concurrent_scrapers_second_one_skips` started a "slow"
+thread, slept 0.2s, then started a "fast" thread, expecting the fixed
+delay to guarantee ordering. It was flaky — sometimes "slow" reported
+`'skipped'`, the opposite of what should be true. A fixed `sleep()` before
+starting a second thread is not a synchronization guarantee: thread
+*creation* and thread *actually beginning to execute* are different
+moments, separated by OS scheduling that isn't bounded by how long you
+slept beforehand. Fixed by replacing the guessed delay with a
+`threading.Event` that the slow scraper's fake source client sets the
+instant `fetch()` is entered — since `run_scrape_cycle` acquires the
+advisory lock *before* ever calling `fetch()`, that signal is a genuine
+guarantee the lock is already held, not a timing hope.
+
+That fix made the test *deterministic* — but now it failed consistently,
+revealing a second, smaller test-design bug: both scrapers write to the
+same `scrape_runs` table, and the test tried to attribute a specific row
+back to a specific thread using `ORDER BY started_at DESC LIMIT 1`, run
+from each thread's own connection. That doesn't work — `started_at` isn't
+a per-connection concept, it's just a column value, so both connections
+see whichever row is chronologically latest, regardless of which thread
+"asks." Since the fast scraper's own `started_at` capture happens *later*
+in wall-clock time than the slow scraper's (it starts second) even though
+it *finishes* first (it never sleeps), the slow thread's own query
+returned the *fast* thread's row. Fixed by not trying to attribute rows to
+threads at all — after both join, query all rows for that source and
+assert on the set of outcomes (`{'succeeded', 'skipped'}`), which is what
+the property actually claims.
+
+**One practical note for anyone re-running this suite:** the concurrent
+worker test was briefly stress-tested with 20 threads while chasing this
+bug (to make the race trivially reproducible) but dialed back to 6 for the
+committed version — enough to exercise genuine concurrency without
+meaningfully slowing down routine test runs; connection-open overhead per
+thread adds up fast at higher counts.
+
+**Further reading:**
+- Postgres row-level locking and what releasing a lock actually does (and
+  doesn't) guarantee: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
+- `threading.Event` (the correct primitive for "wait until this other
+  thread reaches a specific point," instead of a guessed `sleep()`): https://docs.python.org/3/library/threading.html#event-objects
+- Distinguishing a race condition from a deterministic bug by
+  run-to-run variance — general debugging heuristic, not a specific doc
+  link: if the same code with the same input sometimes passes and
+  sometimes fails, suspect concurrency/timing before suspecting logic.
+
+---
+
+## 32. A real performance cost found while investigating a timing anomaly
+
+While re-running the full suite to confirm the race-condition fix, total
+runtime had grown from roughly 30s to nearly 2 minutes — worth
+investigating rather than shrugging off, since an unexplained 4x slowdown
+could just as easily have been a real regression as it turned out to be
+environmental noise plus one genuine inefficiency.
+
+**What it wasn't:** the Postgres container itself (checked via `docker
+stats`: idle, low memory, no accumulated connections) and raw connection
+latency (measured directly: 30–80ms per `psycopg.connect()`, completely
+normal).
+
+**What it was, in part:** several property test files called
+`run_migrations(DATABASE_URL)` *inside* the `@given`-decorated function
+body (or a helper invoked once per example) — meaning an already-fully-
+migrated schema got re-checked up to 100 times per test, once per
+generated Hypothesis example, instead of once. Measured directly:
+100 redundant calls took 6.8s (68ms each) — real, avoidable cost, not
+imagined. Fixed across six files by moving the call to module import
+time (runs once when the test file is collected) and removing it from
+every per-example code path. This bought back roughly a third of one
+slow file's runtime (50s → 34s) on its own.
+
+**What's likely still true after the fix:** the remaining time is
+probably just the honest cost of ~100–200 real database round trips per
+property test file (multiple inserts per Hypothesis example, times up to
+100 examples) — property tests that touch a real database are
+fundamentally slower than pure-Python ones, and that's an accepted
+trade-off for the correctness guarantee they provide, not a bug to keep
+chasing. Knowing *why* the remaining time is spent (rather than leaving it
+as an unexplained mystery) is what makes it reasonable to stop optimizing
+here.
+
+**Further reading:**
+- `docker stats` (container-level resource usage, useful for ruling
+  the container in/out as a cause): https://docs.docker.com/reference/cli/docker/stats/
+- Hypothesis's own guidance on expensive test setup and reusing
+  fixtures/state across examples: https://hypothesis.readthedocs.io/en/latest/database.html

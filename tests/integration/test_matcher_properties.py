@@ -21,6 +21,8 @@ DATABASE_URL = os.environ.get(
     "postgresql://vuln_monitor:vuln_monitor@localhost:5432/vuln_monitor",
 )
 
+run_migrations(DATABASE_URL)  # once at import time, not per example -- see study-notes
+
 _TEST_ASSET_NAME = "property11-test-asset"
 
 # Postgres text columns reject NUL (0x00) bytes outright -- filter them out
@@ -43,7 +45,6 @@ def _versions():
 @settings(max_examples=50, deadline=None)
 def test_structured_match_requires_version_in_range(asset_version, bound_version, op):
     version_range = f"{op} {bound_version}"
-    run_migrations(DATABASE_URL)
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:

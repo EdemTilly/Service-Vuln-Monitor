@@ -27,13 +27,21 @@ def _claim_one_job(conn: psycopg.Connection) -> _ClaimedJob | None:
     slow SMTP call, so other workers can claim other due jobs in the
     meantime (SKIP LOCKED only helps concurrency if the lock is held
     briefly).
+
+    The claiming query filters on claimed_at IS NULL, not just
+    status = 'pending': the row lock from FOR UPDATE is released the
+    moment this transaction commits, well before the SMTP send even
+    starts, so status alone doesn't prevent a second worker from
+    re-claiming the same row in that window -- claimed_at, once set, is
+    what actually excludes it until _record_success/_record_failure
+    resolves it (the latter resets claimed_at to NULL on retry).
     """
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, recipient_email, subject, body, attempts
             FROM alert_jobs
-            WHERE status = 'pending' AND next_attempt_at <= now()
+            WHERE status = 'pending' AND claimed_at IS NULL AND next_attempt_at <= now()
             ORDER BY next_attempt_at
             FOR UPDATE SKIP LOCKED
             LIMIT 1
@@ -85,9 +93,13 @@ def _record_failure(
                 (new_attempts, error_message, job.id),
             )
         else:
+            # claimed_at must be reset to NULL: with claim_and_send's
+            # "claimed_at IS NULL" claiming filter, a retried job left with
+            # a stale claimed_at from this attempt would never be
+            # re-claimable, even once its next_attempt_at arrives.
             cur.execute(
                 "UPDATE alert_jobs SET attempts = %s, last_error = %s, "
-                "next_attempt_at = now() + %s WHERE id = %s",
+                "next_attempt_at = now() + %s, claimed_at = NULL WHERE id = %s",
                 (new_attempts, error_message, timedelta(minutes=backoff_minutes), job.id),
             )
     conn.commit()

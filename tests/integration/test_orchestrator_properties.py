@@ -57,8 +57,10 @@ def _config(lock_id: int) -> AppConfig:
     )
 
 
+run_migrations(DATABASE_URL)  # once at import time, not per example -- see study-notes
+
+
 def _fresh_conn() -> psycopg.Connection:
-    run_migrations(DATABASE_URL)
     conn = psycopg.connect(DATABASE_URL)
     with conn.cursor() as cur:
         cur.execute("DELETE FROM alert_attempts")

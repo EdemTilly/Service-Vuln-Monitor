@@ -17,6 +17,8 @@ DATABASE_URL = os.environ.get(
     "postgresql://vuln_monitor:vuln_monitor@localhost:5432/vuln_monitor",
 )
 
+run_migrations(DATABASE_URL)  # once at import time, not per example -- see study-notes
+
 _TEXT_NO_NUL = st.text(min_size=1, max_size=20).filter(lambda s: "\x00" not in s)
 
 
@@ -35,7 +37,6 @@ def _source_records():
 @given(_source_records(), st.integers(min_value=1, max_value=5))
 @settings(max_examples=25, deadline=None)
 def test_raw_finding_upsert_idempotence(record, times):
-    run_migrations(DATABASE_URL)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
