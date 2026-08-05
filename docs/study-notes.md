@@ -765,3 +765,44 @@ anyway and finds the gap.
 **Further reading:**
 - Hypothesis `HealthCheck` (what each one catches and why): https://hypothesis.readthedocs.io/en/latest/reference/api.html#hypothesis.HealthCheck
 - Hypothesis + pytest fixtures interaction: https://hypothesis.readthedocs.io/en/latest/compatibility.html#pytest
+
+---
+
+## 22. Alert jobs, and a schema constraint proving its own worth (Task 8.1)
+
+**`MatchResult` gained one field, `match_result_id`, rather than a new type
+being invented.** `match_finding()` (Task 7.3) never persists anything, so
+it has no database id to report. The orchestrator (Task 12.1, not built
+yet) will be the one that calls `upsert_match_result()`, gets a real id
+back, and only then has a complete `MatchResult` to hand to
+`create_alert_jobs_for_match()`. Same shape as the `SourceRecord`/`raw:
+RawFinding` decision back in section 16 — reuse an existing type with one
+more field, instead of inventing a parallel one.
+
+**The gating logic doubles as a single return-value contract.** "Low
+confidence" and "empty owner_email" both return `None` (no job created);
+so does "a job for this pair already exists" via
+`insert_alert_job`'s own `DO NOTHING`. All three reasons collapse to the
+same `None` from the caller's perspective — a caller processing many
+matches just checks "did a job get created" without needing to distinguish
+*why not*.
+
+**A test I wrote turned out to describe an impossible state, and the
+database caught it immediately.** I tried to test "missing owner_email" by
+inserting an asset then `UPDATE`-ing its `owner_email` to `NULL` — and
+Postgres rejected it outright with `NotNullViolation`. That's not a test
+bug to route around; it's the `NOT NULL` constraint from Task 1 (section 1
+of these notes) doing exactly what it was designed to do: make a broken
+row *impossible to create*, not just unlikely. The real lesson: "missing
+owner_email" in this schema can only ever mean an empty or whitespace-only
+string, never a true SQL `NULL` — so the test was rewritten to cover what's
+actually reachable, and `create_alert_jobs_for_match`'s own
+`asset.owner_email.strip()` check is exactly why an empty/whitespace string
+still gets caught even though `NULL` never can be.
+
+**Further reading:**
+- Postgres `NOT NULL` constraints (revisited from section 1, now seen
+  actually blocking bad test data): https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-NOT-NULL
+- Dataclasses with a default field value (`match_result_id: int | None =
+  None`, letting `MatchResult` be constructed both with and without a
+  persisted id): https://docs.python.org/3/library/dataclasses.html#default-factory-functions

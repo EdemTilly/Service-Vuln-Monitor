@@ -28,6 +28,11 @@ class MatchResult:
     asset_id: int
     confidence: Confidence
     match_reason: str
+    # None as returned by match_finding() itself, which never persists
+    # anything -- the caller (the orchestrator, Task 12.1) fills this in
+    # after calling upsert_match_result(), then passes the completed
+    # MatchResult on to create_alert_jobs_for_match() (Task 8.1).
+    match_result_id: int | None = None
 
 
 def _cpe_product_identity(cpe: str) -> str:
