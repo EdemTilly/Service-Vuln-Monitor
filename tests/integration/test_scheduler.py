@@ -64,3 +64,66 @@ def test_run_forever_runs_bounded_iterations(monkeypatch):
         assert client.fetch_count == 3
     finally:
         conn.close()
+
+
+def test_main_with_once_flag_runs_single_cycle_and_returns(monkeypatch):
+    """The Kubernetes CronJob invokes this as `python -m src.scraper.scheduler
+    --once`, expecting one scrape cycle and a clean exit -- not the
+    infinite loop main() runs without the flag."""
+    run_migrations(DATABASE_URL)
+    monkeypatch.setattr(scheduler.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(scheduler.sys, "argv", ["scheduler.py", "--once"])
+
+    for key, value in {
+        "DATABASE_URL": DATABASE_URL,
+        "SMTP_HOST": "localhost",
+        "SMTP_PORT": "1",
+        "SMTP_USERNAME": "u",
+        "SMTP_PASSWORD": "p",
+        "SMTP_FROM": "alerts@example.com",
+        "SCRAPE_INTERVAL_HOURS": "1",
+        "SCRAPER_LOCK_ID": "777002",
+        "ALERT_MAX_ATTEMPTS": "5",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    client = _CountingSourceClient()
+    monkeypatch.setattr(scheduler, "_build_source_clients", lambda: {"nvd": client})
+
+    exit_code = scheduler.main()
+
+    assert exit_code == 0
+    assert client.fetch_count == 1
+
+
+def test_main_without_once_flag_would_loop(monkeypatch):
+    """Without --once, main() must still pass iterations=None through to
+    run_forever() -- i.e. the CronJob behavior is opt-in, not the default,
+    since the same entry point also needs to support running as one
+    long-lived process outside Kubernetes."""
+    captured = {}
+
+    def _fake_run_forever(conn, source_clients, config, iterations=None):
+        captured["iterations"] = iterations
+
+    monkeypatch.setattr(scheduler, "run_forever", _fake_run_forever)
+    monkeypatch.setattr(scheduler.sys, "argv", ["scheduler.py"])
+    monkeypatch.setattr(scheduler, "run_migrations", lambda database_url: None)
+
+    for key, value in {
+        "DATABASE_URL": DATABASE_URL,
+        "SMTP_HOST": "localhost",
+        "SMTP_PORT": "1",
+        "SMTP_USERNAME": "u",
+        "SMTP_PASSWORD": "p",
+        "SMTP_FROM": "alerts@example.com",
+        "SCRAPE_INTERVAL_HOURS": "1",
+        "SCRAPER_LOCK_ID": "777003",
+        "ALERT_MAX_ATTEMPTS": "5",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    exit_code = scheduler.main()
+
+    assert exit_code == 0
+    assert captured["iterations"] is None

@@ -44,6 +44,12 @@ def run_forever(
 
 
 def main() -> int:
+    # --once: run a single scrape cycle and exit, rather than looping
+    # forever. Needed for Kubernetes CronJob-style deployment, where the
+    # scheduler itself (not this process) is what re-triggers the scraper
+    # on a schedule -- each pod is expected to do one cycle and complete.
+    iterations = 1 if "--once" in sys.argv[1:] else None
+
     try:
         config = load_config()
     except ConfigError:
@@ -56,7 +62,7 @@ def main() -> int:
 
     conn = psycopg.connect(config.database_url)
     try:
-        run_forever(conn, _build_source_clients(), config)
+        run_forever(conn, _build_source_clients(), config, iterations=iterations)
     finally:
         conn.close()
 
